@@ -2,12 +2,6 @@
 
 > Modern, fast, and tree-shakeable diff library for JavaScript & TypeScript
 
-[![Bundle Size](https://img.shields.io/badge/bundle-12KB%20minified-success)](https://github.com/ne-ooo/neo.diff)
-[![Gzipped](https://img.shields.io/badge/gzipped-3.99KB-success)](https://github.com/ne-ooo/neo.diff)
-[![TypeScript](https://img.shields.io/badge/TypeScript-strict-blue)](https://www.typescriptlang.org/)
-[![Tests](https://img.shields.io/badge/tests-176%20passing-success)](https://github.com/ne-ooo/neo.diff)
-[![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
-
 ## Features
 
 - 🚀 **Fast**: 1.16M ops/sec for small text, 811K ops/sec for objects
@@ -27,26 +21,18 @@
 lpm install @lpm.dev/neo.diff
 ```
 
-```bash
-lpm install @lpm.dev/neo.diff
-```
-
-```bash
-lpm install @lpm.dev/neo.diff
-```
-
 ## Quick Start
 
 ### Text Diffing
 
 ```typescript
-import { diffLines, diffWords, diffChars } from '@lpm.dev/neo.diff'
+import { diffLines, diffWords, diffChars } from "@lpm.dev/neo.diff";
 
 // Line-by-line diff (most common)
 const lineDiff = diffLines(
-  'line 1\nline 2\nline 3',
-  'line 1\nmodified\nline 3'
-)
+  "line 1\nline 2\nline 3",
+  "line 1\nmodified\nline 3",
+);
 // => [
 //   { value: 'line 1\n', count: 1 },
 //   { value: 'line 2', removed: true, count: 1 },
@@ -55,40 +41,34 @@ const lineDiff = diffLines(
 // ]
 
 // Word-by-word diff
-const wordDiff = diffWords('Hello world', 'Hello there')
+const wordDiff = diffWords("Hello world", "Hello there");
 
 // Character-by-character diff
-const charDiff = diffChars('abc', 'adc')
+const charDiff = diffChars("abc", "adc");
 ```
 
 ### Patience Algorithm (Better for Code)
 
 ```typescript
-import { diffLinesPatiently } from '@lpm.dev/neo.diff'
+import { diffLinesPatiently } from "@lpm.dev/neo.diff";
 
 // Produces more readable diffs for code with moved blocks
-const diff = diffLinesPatiently(oldCode, newCode)
+const diff = diffLinesPatiently(oldCode, newCode);
 ```
 
 ### Structured Diffing
 
 ```typescript
-import { diffJson, diffArrays, diffObjects } from '@lpm.dev/neo.diff'
+import { diffJson, diffArrays, diffObjects } from "@lpm.dev/neo.diff";
 
 // JSON diff (stringifies and diffs line-by-line)
-const jsonDiff = diffJson(
-  { name: 'John', age: 30 },
-  { name: 'John', age: 31 }
-)
+const jsonDiff = diffJson({ name: "John", age: 30 }, { name: "John", age: 31 });
 
 // Array diff
-const arrayDiff = diffArrays([1, 2, 3], [1, 2, 4])
+const arrayDiff = diffArrays([1, 2, 3], [1, 2, 4]);
 
 // Object diff (microdiff-style with CREATE/REMOVE/CHANGE)
-const objectDiff = diffObjects(
-  { a: 1, b: 2 },
-  { a: 1, b: 20, c: 3 }
-)
+const objectDiff = diffObjects({ a: 1, b: 2 }, { a: 1, b: 20, c: 3 });
 // => [
 //   { type: 'CHANGE', path: ['b'], oldValue: 2, value: 20 },
 //   { type: 'CREATE', path: ['c'], value: 3 }
@@ -98,16 +78,16 @@ const objectDiff = diffObjects(
 ### Patch Generation & Application
 
 ```typescript
-import { createPatch, formatPatch, applyPatch } from '@lpm.dev/neo.diff'
+import { createPatch, formatPatch, applyPatch } from "@lpm.dev/neo.diff";
 
-const old = 'line 1\nline 2\nline 3'
-const newText = 'line 1\nmodified\nline 3'
+const old = "line 1\nline 2\nline 3";
+const newText = "line 1\nmodified\nline 3";
 
 // Create patch
-const patch = createPatch(old, newText, 'file.txt', 'file.txt')
+const patch = createPatch(old, newText, "file.txt", "file.txt");
 
 // Format as unified diff
-const formatted = formatPatch(patch)
+const formatted = formatPatch(patch);
 // --- file.txt
 // +++ file.txt
 // @@ -1,3 +1,3 @@
@@ -117,7 +97,7 @@ const formatted = formatPatch(patch)
 //  line 3
 
 // Apply patch
-const result = applyPatch(old, formatted)
+const result = applyPatch(old, formatted);
 // => 'line 1\nmodified\nline 3'
 ```
 
@@ -130,10 +110,11 @@ const result = applyPatch(old, formatted)
 Compare text line by line. Most commonly used diff function.
 
 ```typescript
-diffLines('line 1\nline 2', 'line 1\nline 3')
+diffLines("line 1\nline 2", "line 1\nline 3");
 ```
 
 **Options:**
+
 - `ignoreWhitespace`: Ignore whitespace differences
 - `ignoreCase`: Ignore case differences
 - `context`: Number of context lines for patches (default: 3)
@@ -161,7 +142,7 @@ Compare text sentence by sentence.
 Diff JSON-serializable values. Stringifies with pretty-printing and diffs line-by-line.
 
 ```typescript
-diffJson({ name: 'John' }, { name: 'Jane' })
+diffJson({ name: "John" }, { name: "Jane" });
 ```
 
 #### `diffArrays(oldArray, newArray, equals?)`
@@ -169,10 +150,10 @@ diffJson({ name: 'John' }, { name: 'Jane' })
 Diff arrays element by element. Supports custom equality function.
 
 ```typescript
-diffArrays([1, 2, 3], [1, 2, 4])
+diffArrays([1, 2, 3], [1, 2, 4]);
 
 // With custom equality
-diffArrays(users, newUsers, (a, b) => a.id === b.id)
+diffArrays(users, newUsers, (a, b) => a.id === b.id);
 ```
 
 #### `diffObjects(oldObj, newObj)`
@@ -180,7 +161,7 @@ diffArrays(users, newUsers, (a, b) => a.id === b.id)
 Diff objects with microdiff-style output (CREATE/REMOVE/CHANGE operations).
 
 ```typescript
-diffObjects({ a: 1 }, { a: 2, b: 3 })
+diffObjects({ a: 1 }, { a: 2, b: 3 });
 // => [
 //   { type: 'CHANGE', path: ['a'], oldValue: 1, value: 2 },
 //   { type: 'CREATE', path: ['b'], value: 3 }
@@ -192,8 +173,8 @@ diffObjects({ a: 1 }, { a: 2, b: 3 })
 Apply structured changes to recreate an object.
 
 ```typescript
-const changes = diffObjects(oldObj, newObj)
-const result = applyChanges(oldObj, changes)
+const changes = diffObjects(oldObj, newObj);
+const result = applyChanges(oldObj, changes);
 // result === newObj
 ```
 
@@ -216,7 +197,7 @@ Create a formatted unified diff patch in one step.
 Apply a unified diff patch to source text. Returns patched string or null if failed.
 
 ```typescript
-applyPatch(source, patchString, { fuzzFactor: 2 })
+applyPatch(source, patchString, { fuzzFactor: 2 });
 ```
 
 #### `parsePatch(patchContent)`
@@ -257,33 +238,32 @@ Normalize text for comparison.
 
 ## Performance
 
-| Operation | Ops/sec | Mean Time |
-|-----------|---------|-----------|
-| **Small text (3 lines)** | 1,164,097 | 0.9 μs |
-| **Medium text (100 lines)** | 55,065 | 18.2 μs |
-| **Large text (1000 lines)** | 754 | 1.33 ms |
-| **Small object (3 keys)** | 811,201 | 1.2 μs |
-| **Config diff** | 850,871 | 1.2 μs |
-| **API response diff** | 134,551 | 7.4 μs |
+| Operation                   | Ops/sec   | Mean Time |
+| --------------------------- | --------- | --------- |
+| **Small text (3 lines)**    | 1,164,097 | 0.9 μs    |
+| **Medium text (100 lines)** | 55,065    | 18.2 μs   |
+| **Large text (1000 lines)** | 754       | 1.33 ms   |
+| **Small object (3 keys)**   | 811,201   | 1.2 μs    |
+| **Config diff**             | 850,871   | 1.2 μs    |
+| **API response diff**       | 134,551   | 7.4 μs    |
 
 ### Algorithm Comparison
 
 - **Myers**: 23x faster for large files, best general-purpose choice
 - **Patience**: 1.1x faster for code with moved blocks, more readable output
 
-See [PERFORMANCE.md](PERFORMANCE.md) for detailed benchmarks.
-
 ## Bundle Size
 
-| Metric | Size | Comparison |
-|--------|------|------------|
-| **Minified** | 12 KB | 86% smaller than diff (88 KB) |
-| **Gzipped** | 3.99 KB | Excellent for CDN |
-| **Tree-shaken** | 50-200 bytes/function | Import only what you need |
+| Metric          | Size                  | Comparison                    |
+| --------------- | --------------------- | ----------------------------- |
+| **Minified**    | 12 KB                 | 86% smaller than diff (88 KB) |
+| **Gzipped**     | 3.99 KB               | Excellent for CDN             |
+| **Tree-shaken** | 50-200 bytes/function | Import only what you need     |
 
 ## Why Choose neo.diff?
 
 ### vs `diff` package (88 KB, 20M downloads/week)
+
 - ✅ **86% smaller** (12 KB vs 88 KB)
 - ✅ **TypeScript-first** (diff has community types only)
 - ✅ **Tree-shakeable** (diff is all-or-nothing)
@@ -291,12 +271,14 @@ See [PERFORMANCE.md](PERFORMANCE.md) for detailed benchmarks.
 - ✅ **Comparable performance** (sometimes faster)
 
 ### vs `fast-diff` (5 KB, 3M downloads/week)
+
 - ✅ **More features** (patches, structured diff, multiple algorithms)
 - ✅ **TypeScript native** (fast-diff has no types)
 - ✅ **Better API** (more intuitive, better documented)
 - ⚠️ **Slightly larger** (12 KB vs 5 KB, but way more functionality)
 
 ### vs `microdiff` (1 KB, 5M downloads/week)
+
 - ✅ **Text diffing** (microdiff only does objects)
 - ✅ **Patch support** (microdiff has none)
 - ✅ **Multiple algorithms** (microdiff has one approach)
@@ -308,14 +290,14 @@ Import only what you need:
 
 ```typescript
 // Full bundle (~12 KB)
-import * as diff from '@lpm.dev/neo.diff'
+import * as diff from "@lpm.dev/neo.diff";
 
 // Single function (~50-200 bytes)
-import { diffLines } from '@lpm.dev/neo.diff'
+import { diffLines } from "@lpm.dev/neo.diff";
 
 // Category import
-import { diffLines, diffWords } from '@lpm.dev/neo.diff/text'
-import { diffJson, diffObjects } from '@lpm.dev/neo.diff/structured'
+import { diffLines, diffWords } from "@lpm.dev/neo.diff/text";
+import { diffJson, diffObjects } from "@lpm.dev/neo.diff/structured";
 ```
 
 ## Options
@@ -324,10 +306,10 @@ import { diffJson, diffObjects } from '@lpm.dev/neo.diff/structured'
 
 ```typescript
 interface DiffOptions {
-  context?: number           // Number of context lines (default: 3)
-  ignoreWhitespace?: boolean // Ignore whitespace (default: false)
-  ignoreCase?: boolean       // Ignore case (default: false)
-  algorithm?: 'myers' | 'patience' | 'histogram' | 'lcs'
+  context?: number; // Number of context lines (default: 3)
+  ignoreWhitespace?: boolean; // Ignore whitespace (default: false)
+  ignoreCase?: boolean; // Ignore case (default: false)
+  algorithm?: "myers" | "patience" | "histogram" | "lcs";
 }
 ```
 
@@ -335,9 +317,9 @@ interface DiffOptions {
 
 ```typescript
 interface PatchOptions {
-  context?: number           // Context lines (default: 3)
-  newlineAtEnd?: boolean     // Add newline at end (default: true)
-  ignoreWhitespace?: boolean // Ignore whitespace (default: false)
+  context?: number; // Context lines (default: 3)
+  newlineAtEnd?: boolean; // Add newline at end (default: true)
+  ignoreWhitespace?: boolean; // Ignore whitespace (default: false)
 }
 ```
 
@@ -346,18 +328,18 @@ interface PatchOptions {
 ### Git-style Diff
 
 ```typescript
-import { createTwoFilesPatch } from '@lpm.dev/neo.diff'
+import { createTwoFilesPatch } from "@lpm.dev/neo.diff";
 
 const patch = createTwoFilesPatch(
   oldContent,
   newContent,
-  'a/src/file.ts',
-  'b/src/file.ts',
-  'Original',
-  'Modified'
-)
+  "a/src/file.ts",
+  "b/src/file.ts",
+  "Original",
+  "Modified",
+);
 
-console.log(patch)
+console.log(patch);
 // --- a/src/file.ts  Original
 // +++ b/src/file.ts  Modified
 // @@ -1,5 +1,5 @@
@@ -367,66 +349,64 @@ console.log(patch)
 ### Testing Framework
 
 ```typescript
-import { diffLines } from '@lpm.dev/neo.diff'
+import { diffLines } from "@lpm.dev/neo.diff";
 
 function assertTextEquals(expected: string, actual: string) {
-  if (expected === actual) return
+  if (expected === actual) return;
 
-  const diff = diffLines(expected, actual)
+  const diff = diffLines(expected, actual);
   const message = diff
     .map((change) => {
-      if (change.added) return `+ ${change.value}`
-      if (change.removed) return `- ${change.value}`
-      return `  ${change.value}`
+      if (change.added) return `+ ${change.value}`;
+      if (change.removed) return `- ${change.value}`;
+      return `  ${change.value}`;
     })
-    .join('\n')
+    .join("\n");
 
-  throw new Error(`Text mismatch:\n${message}`)
+  throw new Error(`Text mismatch:\n${message}`);
 }
 ```
 
 ### API Response Validation
 
 ```typescript
-import { diffObjects } from '@lpm.dev/neo.diff'
+import { diffObjects } from "@lpm.dev/neo.diff";
 
-const expected = { status: 200, data: { id: 1, name: 'Test' } }
-const actual = { status: 200, data: { id: 1, name: 'Production' } }
+const expected = { status: 200, data: { id: 1, name: "Test" } };
+const actual = { status: 200, data: { id: 1, name: "Production" } };
 
-const changes = diffObjects(expected, actual)
+const changes = diffObjects(expected, actual);
 // => [{ type: 'CHANGE', path: ['data', 'name'], oldValue: 'Test', value: 'Production' }]
 ```
 
 ### Configuration Diff
 
 ```typescript
-import { diffJson } from '@lpm.dev/neo.diff'
+import { diffJson } from "@lpm.dev/neo.diff";
 
-const oldConfig = { port: 3000, host: 'localhost' }
-const newConfig = { port: 8080, host: 'localhost', ssl: true }
+const oldConfig = { port: 3000, host: "localhost" };
+const newConfig = { port: 8080, host: "localhost", ssl: true };
 
-const diff = diffJson(oldConfig, newConfig)
+const diff = diffJson(oldConfig, newConfig);
 // See exactly what changed in config
 ```
-
-## Migration Guides
-
-- [From diff package](MIGRATION.md#from-diff)
-- [From fast-diff](MIGRATION.md#from-fast-diff)
-- [From microdiff](MIGRATION.md#from-microdiff)
 
 ## TypeScript
 
 Full TypeScript support with strict mode:
 
 ```typescript
-import type { DiffResult, DiffChange, StructuredDiffChange } from '@lpm.dev/neo.diff'
+import type {
+  DiffResult,
+  DiffChange,
+  StructuredDiffChange,
+} from "@lpm.dev/neo.diff";
 
-const changes: DiffResult = diffLines(old, newText)
-const change: DiffChange = changes[0]
+const changes: DiffResult = diffLines(old, newText);
+const change: DiffChange = changes[0];
 
 if (change.added) {
-  console.log('Added:', change.value)
+  console.log("Added:", change.value);
 }
 ```
 
@@ -438,9 +418,3 @@ if (change.added) {
 ## License
 
 MIT
-
-## See Also
-
-- [PERFORMANCE.md](PERFORMANCE.md) - Detailed performance benchmarks
-- [MIGRATION.md](MIGRATION.md) - Migration guides from other packages
-- [PROGRESS.md](PROGRESS.md) - Implementation progress tracker
