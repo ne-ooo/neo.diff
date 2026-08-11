@@ -13,10 +13,10 @@ globs:
 
 | Aspect | npm diff | neo.diff |
 |--------|---------|----------|
-| Bundle size | 88 KB | 12 KB (86% smaller) |
-| Tree-shakeable | No (all-or-nothing) | Yes (50-200 bytes/function) |
+| Bundle size | Measure the installed version | Measure the installed version |
+| Tree-shakeable | Package-dependent | Named and category exports |
 | TypeScript | Community @types/debug | Native, strict mode |
-| Algorithms | Single | Myers + Patience (via options) |
+| Algorithms | Package default | Myers + Patience + Histogram + LCS |
 | JSON diffing | Plain JSON.stringify | Smart serialization + key sorting |
 | Object diffing | Not provided | Microdiff-style (CREATE/REMOVE/CHANGE) |
 | Patch result | `string \| false` | `PatchResult` object with diagnostics |

@@ -269,6 +269,24 @@ describe('diffChars', () => {
     expect(result.some((c) => c.added)).toBe(true)
   })
 
+  it.each(['myers', 'patience', 'histogram', 'lcs'] as const)(
+    'should treat grapheme clusters consistently with %s',
+    (algorithm) => {
+      const result = diffChars('👍🏻', '👍🏽', { algorithm })
+
+      expect(result).toContainEqual({
+        value: '👍🏻',
+        removed: true,
+        count: 1,
+      })
+      expect(result).toContainEqual({
+        value: '👍🏽',
+        added: true,
+        count: 1,
+      })
+    }
+  )
+
   it('should support ignoreCase option', () => {
     const result = diffChars('ABC', 'abc', { ignoreCase: true })
     expect(result).toHaveLength(1)
@@ -362,10 +380,49 @@ describe('diffSentences', () => {
 })
 
 describe('diffLinesHistogram', () => {
-  // Histogram algorithm is not yet implemented — it now throws an explicit error.
-  it('throws because histogram is not yet implemented', () => {
-    expect(() => diffLinesHistogram('line 1', 'line 2')).toThrow(
-      'Histogram diff algorithm is not yet implemented'
-    )
+  it('reconstructs both inputs using histogram anchors', () => {
+    const oldText = 'start\ncommon\nold\nend'
+    const newText = 'start\ncommon\nnew\nend'
+    const result = diffLinesHistogram(oldText, newText)
+
+    expect(result.filter((change) => !change.added).map((change) => change.value).join('')).toBe(oldText)
+    expect(result.filter((change) => !change.removed).map((change) => change.value).join('')).toBe(newText)
+    expect(result.some((change) => change.removed)).toBe(true)
+    expect(result.some((change) => change.added)).toBe(true)
   })
+})
+
+describe('text algorithm options', () => {
+  it.each(['histogram', 'lcs'] as const)(
+    'applies comparison normalization with %s',
+    (algorithm) => {
+      const result = diffLines('  ALPHA  ', 'alpha', {
+        algorithm,
+        ignoreCase: true,
+        ignoreWhitespace: true,
+      })
+
+      expect(result).toEqual([{ value: '  ALPHA  ', count: 1 }])
+    }
+  )
+
+  it('uses an explicit LCS implementation', () => {
+    const result = diffChars('ABCABBA', 'CBABAC', { algorithm: 'lcs' })
+    const editCount = result
+      .filter((change) => change.added || change.removed)
+      .reduce((total, change) => total + (change.count ?? 0), 0)
+
+    expect(result.filter((change) => !change.added).map((change) => change.value).join('')).toBe('ABCABBA')
+    expect(result.filter((change) => !change.removed).map((change) => change.value).join('')).toBe('CBABAC')
+    expect(editCount).toBe(5)
+  })
+
+  it.each([diffLines, diffWords, diffChars, diffSentences])(
+    'rejects useWorker instead of silently ignoring it',
+    (diff) => {
+      expect(() => diff('old', 'new', { useWorker: true })).toThrow(
+        'useWorker is not supported by synchronous diff APIs'
+      )
+    }
+  )
 })

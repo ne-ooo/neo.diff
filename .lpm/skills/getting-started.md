@@ -1,6 +1,6 @@
 ---
 name: getting-started
-description: How to import and use neo.diff — text diffing (lines, words, chars, sentences), algorithm selection (Myers vs Patience), structured diffing (JSON with smart serialization, arrays, objects with Map/Set/circular ref support), patch operations (create, apply with PatchResult, parse with strict mode), utilities, and TypeScript types
+description: How to import and use neo.diff — text diffing, Myers/Patience/Histogram/LCS selection, structured diffs, patch operations, utilities, and TypeScript types
 version: "1.0.0"
 globs:
   - "**/*.ts"
@@ -13,7 +13,7 @@ globs:
 
 ## Overview
 
-neo.diff is a zero-dependency, tree-shakeable diff library. 86% smaller than npm `diff` (12KB vs 88KB). Provides text diffing, structured diffing (JSON/arrays/objects), and full patch support with multiple algorithms.
+neo.diff is a zero-runtime-dependency, tree-shakeable library for text diffing, structured diffing (JSON/arrays/objects), and unified patch operations.
 
 ## Text Diffing
 
@@ -54,12 +54,14 @@ diffSentences('First. Second.', 'First. Third.')
 diffLines(oldText, newText, {
   ignoreWhitespace: true,       // Normalize whitespace before comparing
   ignoreCase: true,             // Case-insensitive comparison
-  algorithm: 'patience',        // 'myers' (default) or 'patience'
+  algorithm: 'patience',        // myers, patience, histogram, or lcs
   normalizeLineEndings: true,   // Normalize \r\n to \n (default: true)
-  context: 3,                   // Context lines for patch output
   timeout: 5000,                // Timeout in ms (default: 5000)
 })
 ```
+
+`useWorker: true` throws in these synchronous APIs. It is reserved for a future
+asynchronous worker API and is never silently ignored.
 
 ## Algorithm Selection
 
@@ -71,7 +73,8 @@ diffLines(oldText, newText)
 diffLines(oldText, newText, { algorithm: 'myers' })
 ```
 
-Best for sequential edits (typo fixes, line additions/removals). O((N+M)D) — fast when changes are small. 23x faster than Patience for large sequential changes.
+Best for general-purpose and large diffs. It uses linear-space bisect
+reconstruction and is fast when the edit distance is small.
 
 ### Patience — better for code refactoring
 
@@ -85,15 +88,35 @@ diffLines(oldCode, newCode, { algorithm: 'patience' })
 
 Finds unique lines first as anchors, then applies Myers between anchors. Produces more readable diffs when functions are reordered or code blocks are moved.
 
-### Histogram — not implemented
+### Histogram — low-frequency anchors
 
-`{ algorithm: 'histogram' }` and `diffLinesHistogram()` both throw an error. Use `'myers'` or `'patience'` instead.
+```typescript
+import { diffLinesHistogram } from '@lpm.dev/neo.diff'
+
+diffLinesHistogram(oldCode, newCode)
+// or:
+diffLines(oldCode, newCode, { algorithm: 'histogram' })
+```
+
+Histogram selects low-frequency matching tokens as anchors and falls back to
+Myers in regions without a useful anchor.
+
+### LCS — explicit dynamic programming
+
+```typescript
+diffLines(oldText, newText, { algorithm: 'lcs' })
+```
+
+LCS provides deterministic longest-common-subsequence tie-breaking. Its
+quadratic matrix is capped at 10,000,000 cells, so Myers should remain the
+large-input default.
 
 ### Algorithm selection applies to all text functions
 
 ```typescript
 diffWords('hello world', 'hello there', { algorithm: 'patience' })
-diffChars('abc', 'adc', { algorithm: 'patience' })
+diffChars('abc', 'adc', { algorithm: 'histogram' })
+diffSentences('First. Second.', 'First. Third.', { algorithm: 'lcs' })
 ```
 
 ## Structured Diffing
@@ -267,7 +290,7 @@ tokenizeWords('Hello world') // ['Hello', ' ', 'world']
 tokenizeChars('abc')         // ['a', 'b', 'c']
 ```
 
-`tokenizeChars` uses `Intl.Segmenter` for proper grapheme cluster handling (emoji, combining characters).
+`tokenizeChars` uses an ASCII fast path and `Intl.Segmenter` for Unicode grapheme clusters (emoji, combining characters).
 
 ## TypeScript Types
 
@@ -289,6 +312,6 @@ import type {
 The package is fully tree-shakeable (`sideEffects: false`). Import only what you need:
 
 ```typescript
-// ~50-200 bytes per function
+// Named imports allow bundlers to remove unused exports.
 import { diffLines, applyPatch } from '@lpm.dev/neo.diff'
 ```

@@ -1,6 +1,6 @@
 ---
 name: anti-patterns
-description: Common mistakes when using neo.diff — histogram throws not falls back, applyPatch returns PatchResult not string, diffJson key sorting hides order changes, object array index-by-index diffing, fuzzFactor conflating offset and context, diffWords whitespace tokens, tokenizeChars grapheme fallback
+description: Common mistakes when using neo.diff — synchronous worker assumptions, PatchResult handling, JSON key sorting, object array semantics, patch fuzz controls, whitespace tokens, and grapheme fallback
 version: "1.0.0"
 globs:
   - "**/*.ts"
@@ -9,31 +9,28 @@ globs:
 
 # Anti-Patterns for @lpm.dev/neo.diff
 
-### [CRITICAL] Using `{ algorithm: 'histogram' }` or `diffLinesHistogram()`
+### [HIGH] Assuming `useWorker: true` makes a synchronous API asynchronous
 
 Wrong:
 
 ```typescript
-// AI assumes histogram is available (it's in the types)
-const result = diffLines(oldCode, newCode, { algorithm: 'histogram' })
-// Throws: "Histogram diff algorithm is not yet implemented."
-
-diffLinesHistogram(oldCode, newCode)
-// Also throws — it delegates to diffLines with algorithm: 'histogram'
+// This throws instead of moving synchronous work off-thread.
+const result = diffLines(oldCode, newCode, { useWorker: true })
 ```
 
 Correct:
 
 ```typescript
-// Use Myers (default) or Patience
-const result = diffLines(oldCode, newCode)                          // Myers
-const result = diffLines(oldCode, newCode, { algorithm: 'patience' }) // Patience
-const result = diffLinesPatiently(oldCode, newCode)                  // Patience shorthand
+// Keep synchronous calls bounded with a timeout.
+const result = diffLines(oldCode, newCode, { timeout: 1000 })
+
+// If a worker is required, invoke the synchronous API inside worker code and
+// transport the serializable DiffResult back to the caller.
 ```
 
-The `algorithm: 'histogram'` option exists in the TypeScript types and `diffLinesHistogram()` is exported, but both throw at runtime. This applies to all text diff functions (`diffWords`, `diffChars`, `diffSentences` too).
-
-Source: `src/text/line.ts:69-79` — explicit `throw new Error`
+All current diff functions are synchronous. The `useWorker` property is
+reserved for a future asynchronous API, and passing `true` explicitly throws
+so main-thread work is never hidden behind a misleading option.
 
 ### [CRITICAL] Checking `applyPatch` result as `null`, `false`, or with truthiness
 
@@ -254,11 +251,11 @@ if (typeof Intl !== 'undefined' && Intl.Segmenter) {
   tokenizeChars('👨‍👩‍👧‍👦')  // ['👨', '‍', '👩', '‍', '👧', '‍', '👦']
 }
 
-// This affects diffChars output for emoji-heavy text
+// This affects diffChars granularity for emoji-heavy text
 // Modern runtimes: fewer, larger changes
 // Old runtimes: many tiny code-point-level changes
 ```
 
-`tokenizeChars` uses `Intl.Segmenter` (Node 16+, modern browsers) for proper grapheme cluster segmentation. The fallback uses the spread operator `[...text]` which splits on Unicode code points. This means `diffChars` produces different results depending on runtime support.
+`tokenizeChars` uses `Intl.Segmenter` (Node 16+, modern browsers) for proper grapheme cluster segmentation. The fallback uses the spread operator `[...text]` which splits on Unicode code points. All four `diffChars` algorithms use the same tokenization result within a given runtime.
 
 Source: `src/text/tokenize.ts:94-106` — `Intl.Segmenter` check with fallback

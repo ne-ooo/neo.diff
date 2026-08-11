@@ -14,6 +14,18 @@
 
 import type { DiffChange, DiffResult, EqualityFn } from '../types.js'
 
+export interface MyersDiffOptions {
+  /** Maximum synchronous computation time in milliseconds (default: 5000) */
+  timeout?: number
+}
+
+export class DiffTimeoutError extends Error {
+  constructor(timeout: number) {
+    super(`Diff computation exceeded timeout of ${timeout}ms`)
+    this.name = 'DiffTimeoutError'
+  }
+}
+
 /**
  * Myers diff algorithm for sequences
  *
@@ -38,204 +50,327 @@ import type { DiffChange, DiffResult, EqualityFn } from '../types.js'
 export function myersDiff<T>(
   oldSeq: T[],
   newSeq: T[],
-  equals: EqualityFn<T> = (a, b) => a === b
-): DiffResult {
-  const n = oldSeq.length
-  const m = newSeq.length
-
-  // Handle edge cases
-  if (n === 0 && m === 0) return []
-  if (n === 0) {
-    return [
-      {
-        value: newSeq.map(String).join(''),
-        added: true,
-        count: m,
-      },
-    ]
-  }
-  if (m === 0) {
-    return [
-      {
-        value: oldSeq.map(String).join(''),
-        removed: true,
-        count: n,
-      },
-    ]
-  }
-
-  const max = n + m
-  const vForward: number[] = new Array(2 * max + 1)
-  const vReverse: number[] = new Array(2 * max + 1)
-  vForward[max + 1] = 0
-  vReverse[max + 1] = 0
-
-  // Trace stores the V arrays for each iteration
-  const trace: number[][] = []
-
-  // Find the shortest edit script
-  for (let d = 0; d <= max; d++) {
-    // Store V for this iteration
-    trace.push([...vForward])
-
-    // Forward search
-    for (let k = -d; k <= d; k += 2) {
-      let x: number
-
-      // Decide whether to move down (insert) or right (delete)
-      if (k === -d || (k !== d && vForward[max + k - 1]! < vForward[max + k + 1]!)) {
-        // Move right (delete from old)
-        x = vForward[max + k + 1]!
-      } else {
-        // Move down (insert from new)
-        x = vForward[max + k - 1]! + 1
-      }
-
-      let y = x - k
-
-      // Follow diagonal as far as possible (matching elements)
-      while (x < n && y < m && equals(oldSeq[x]!, newSeq[y]!)) {
-        x++
-        y++
-      }
-
-      vForward[max + k] = x
-
-      // Check if we've reached the end
-      if (x >= n && y >= m) {
-        return buildPath(trace, oldSeq, newSeq)
-      }
-    }
-  }
-
-  // Should never reach here for valid inputs
-  return []
-}
-
-/**
- * Build diff path from Myers trace
- *
- * Backtrack through the trace to reconstruct the edit script.
- *
- * @param trace - Array of V vectors from forward search
- * @param oldSeq - Old sequence
- * @param newSeq - New sequence
- * @returns Array of diff changes
- */
-function buildPath<T>(
-  trace: number[][],
-  oldSeq: T[],
-  newSeq: T[]
-): DiffResult {
-  const n = oldSeq.length
-  const m = newSeq.length
-  const max = n + m
-
-  let x = n
-  let y = m
-
-  const path: Array<{ x: number; y: number; type: 'keep' | 'insert' | 'delete' }> = []
-
-  // Backtrack through trace
-  for (let d = trace.length - 1; d >= 0; d--) {
-    const v = trace[d]!
-    const k = x - y
-
-    let prevK: number
-    if (k === -d || (k !== d && v[max + k - 1]! < v[max + k + 1]!)) {
-      prevK = k + 1
-    } else {
-      prevK = k - 1
-    }
-
-    const prevX = v[max + prevK]!
-    const prevY = prevX - prevK
-
-    // Follow diagonal back
-    while (x > prevX && y > prevY) {
-      path.unshift({ x: x - 1, y: y - 1, type: 'keep' })
-      x--
-      y--
-    }
-
-    // Record the edit operation
-    if (d > 0) {
-      if (x > prevX) {
-        path.unshift({ x: prevX, y: prevY, type: 'delete' })
-      } else {
-        path.unshift({ x: prevX, y: prevY, type: 'insert' })
-      }
-      x = prevX
-      y = prevY
-    }
-  }
-
-  // Convert path to diff changes
-  return pathToChanges(path, oldSeq, newSeq)
-}
-
-/**
- * Convert edit path to DiffChange array
- *
- * Merges consecutive operations of the same type
- *
- * @param path - Edit path from backtracking
- * @param oldSeq - Old sequence
- * @param newSeq - New sequence
- * @returns Array of diff changes
- */
-function pathToChanges<T>(
-  path: Array<{ x: number; y: number; type: 'keep' | 'insert' | 'delete' }>,
-  oldSeq: T[],
-  newSeq: T[]
+  equals: EqualityFn<T> = (a, b) => a === b,
+  options?: MyersDiffOptions
 ): DiffResult {
   const changes: DiffChange[] = []
-  let i = 0
+  const execution = createExecution(options?.timeout)
+  diffRange(
+    oldSeq,
+    0,
+    oldSeq.length,
+    newSeq,
+    0,
+    newSeq.length,
+    equals,
+    execution,
+    changes
+  )
+  return changes
+}
 
-  while (i < path.length) {
-    const op = path[i]!
-    let count = 0
-    const values: string[] = []
+interface DiffExecution {
+  deadline: number
+  timeout: number
+  checks: number
+}
 
-    if (op.type === 'keep') {
-      // Collect all consecutive keeps
-      while (i < path.length && path[i]!.type === 'keep') {
-        values.push(String(oldSeq[path[i]!.x]))
-        count++
-        i++
-      }
-      changes.push({
-        value: values.join(''),
-        count,
-      })
-    } else if (op.type === 'delete') {
-      // Collect all consecutive deletes
-      while (i < path.length && path[i]!.type === 'delete') {
-        values.push(String(oldSeq[path[i]!.x]))
-        count++
-        i++
-      }
-      changes.push({
-        value: values.join(''),
-        removed: true,
-        count,
-      })
-    } else if (op.type === 'insert') {
-      // Collect all consecutive inserts
-      while (i < path.length && path[i]!.type === 'insert') {
-        values.push(String(newSeq[path[i]!.y]))
-        count++
-        i++
-      }
-      changes.push({
-        value: values.join(''),
-        added: true,
-        count,
-      })
+interface BisectSplit {
+  oldIndex: number
+  newIndex: number
+}
+
+function diffRange<T>(
+  oldSeq: T[],
+  oldStart: number,
+  oldEnd: number,
+  newSeq: T[],
+  newStart: number,
+  newEnd: number,
+  equals: EqualityFn<T>,
+  execution: DiffExecution,
+  changes: DiffChange[]
+): void {
+  checkDeadline(execution, true)
+
+  let prefixLength = 0
+  while (
+    oldStart + prefixLength < oldEnd &&
+    newStart + prefixLength < newEnd &&
+    equals(
+      oldSeq[oldStart + prefixLength]!,
+      newSeq[newStart + prefixLength]!
+    )
+  ) {
+    prefixLength++
+    checkDeadline(execution)
+  }
+
+  appendChange(changes, 'keep', oldSeq, oldStart, oldStart + prefixLength)
+  oldStart += prefixLength
+  newStart += prefixLength
+
+  let suffixLength = 0
+  while (
+    oldEnd - suffixLength > oldStart &&
+    newEnd - suffixLength > newStart &&
+    equals(
+      oldSeq[oldEnd - suffixLength - 1]!,
+      newSeq[newEnd - suffixLength - 1]!
+    )
+  ) {
+    suffixLength++
+    checkDeadline(execution)
+  }
+
+  const oldMiddleEnd = oldEnd - suffixLength
+  const newMiddleEnd = newEnd - suffixLength
+
+  if (oldStart === oldMiddleEnd) {
+    appendChange(changes, 'insert', newSeq, newStart, newMiddleEnd)
+  } else if (newStart === newMiddleEnd) {
+    appendChange(changes, 'delete', oldSeq, oldStart, oldMiddleEnd)
+  } else {
+    const split = findBisectSplit(
+      oldSeq,
+      oldStart,
+      oldMiddleEnd,
+      newSeq,
+      newStart,
+      newMiddleEnd,
+      equals,
+      execution
+    )
+
+    if (
+      !split ||
+      (split.oldIndex === oldStart && split.newIndex === newStart) ||
+      (split.oldIndex === oldMiddleEnd && split.newIndex === newMiddleEnd)
+    ) {
+      appendChange(changes, 'delete', oldSeq, oldStart, oldMiddleEnd)
+      appendChange(changes, 'insert', newSeq, newStart, newMiddleEnd)
+    } else {
+      diffRange(
+        oldSeq,
+        oldStart,
+        split.oldIndex,
+        newSeq,
+        newStart,
+        split.newIndex,
+        equals,
+        execution,
+        changes
+      )
+      diffRange(
+        oldSeq,
+        split.oldIndex,
+        oldMiddleEnd,
+        newSeq,
+        split.newIndex,
+        newMiddleEnd,
+        equals,
+        execution,
+        changes
+      )
     }
   }
 
-  return changes
+  appendChange(changes, 'keep', oldSeq, oldMiddleEnd, oldEnd)
+}
+
+function findBisectSplit<T>(
+  oldSeq: T[],
+  oldStart: number,
+  oldEnd: number,
+  newSeq: T[],
+  newStart: number,
+  newEnd: number,
+  equals: EqualityFn<T>,
+  execution: DiffExecution
+): BisectSplit | null {
+  const oldLength = oldEnd - oldStart
+  const newLength = newEnd - newStart
+  const maxDistance = Math.ceil((oldLength + newLength) / 2)
+  const offset = maxDistance + 1
+  const vectorLength = 2 * maxDistance + 3
+  const forward = new Int32Array(vectorLength)
+  const reverse = new Int32Array(vectorLength)
+  forward.fill(-1)
+  reverse.fill(-1)
+  forward[offset + 1] = 0
+  reverse[offset + 1] = 0
+
+  const delta = oldLength - newLength
+  const checkForwardOverlap = delta % 2 !== 0
+  let forwardStart = 0
+  let forwardEnd = 0
+  let reverseStart = 0
+  let reverseEnd = 0
+
+  for (let distance = 0; distance <= maxDistance; distance++) {
+    checkDeadline(execution, true)
+
+    for (
+      let diagonal = -distance + forwardStart;
+      diagonal <= distance - forwardEnd;
+      diagonal += 2
+    ) {
+      const vectorIndex = offset + diagonal
+      let x: number
+      if (
+        diagonal === -distance ||
+        (diagonal !== distance &&
+          forward[vectorIndex - 1]! < forward[vectorIndex + 1]!)
+      ) {
+        x = forward[vectorIndex + 1]!
+      } else {
+        x = forward[vectorIndex - 1]! + 1
+      }
+      let y = x - diagonal
+
+      while (
+        x < oldLength &&
+        y < newLength &&
+        equals(oldSeq[oldStart + x]!, newSeq[newStart + y]!)
+      ) {
+        x++
+        y++
+        checkDeadline(execution)
+      }
+      forward[vectorIndex] = x
+
+      if (x > oldLength) {
+        forwardEnd += 2
+      } else if (y > newLength) {
+        forwardStart += 2
+      } else if (checkForwardOverlap) {
+        const reverseIndex = offset + delta - diagonal
+        if (
+          reverseIndex >= 0 &&
+          reverseIndex < vectorLength &&
+          reverse[reverseIndex]! !== -1
+        ) {
+          const reverseX = oldLength - reverse[reverseIndex]!
+          if (x >= reverseX) {
+            return { oldIndex: oldStart + x, newIndex: newStart + y }
+          }
+        }
+      }
+    }
+
+    for (
+      let diagonal = -distance + reverseStart;
+      diagonal <= distance - reverseEnd;
+      diagonal += 2
+    ) {
+      const vectorIndex = offset + diagonal
+      let x: number
+      if (
+        diagonal === -distance ||
+        (diagonal !== distance &&
+          reverse[vectorIndex - 1]! < reverse[vectorIndex + 1]!)
+      ) {
+        x = reverse[vectorIndex + 1]!
+      } else {
+        x = reverse[vectorIndex - 1]! + 1
+      }
+      let y = x - diagonal
+
+      while (
+        x < oldLength &&
+        y < newLength &&
+        equals(oldSeq[oldEnd - x - 1]!, newSeq[newEnd - y - 1]!)
+      ) {
+        x++
+        y++
+        checkDeadline(execution)
+      }
+      reverse[vectorIndex] = x
+
+      if (x > oldLength) {
+        reverseEnd += 2
+      } else if (y > newLength) {
+        reverseStart += 2
+      } else if (!checkForwardOverlap) {
+        const forwardDiagonal = delta - diagonal
+        const forwardIndex = offset + forwardDiagonal
+        if (
+          forwardIndex >= 0 &&
+          forwardIndex < vectorLength &&
+          forward[forwardIndex]! !== -1
+        ) {
+          const forwardX = forward[forwardIndex]!
+          const forwardY = forwardX - forwardDiagonal
+          const reverseX = oldLength - x
+          if (forwardX >= reverseX) {
+            return {
+              oldIndex: oldStart + forwardX,
+              newIndex: newStart + forwardY,
+            }
+          }
+        }
+      }
+    }
+  }
+
+  return null
+}
+
+function appendChange<T>(
+  changes: DiffChange[],
+  type: 'keep' | 'insert' | 'delete',
+  sequence: T[],
+  start: number,
+  end: number
+): void {
+  if (end <= start) return
+
+  const next: DiffChange = {
+    value: sequence.slice(start, end).map(String).join(''),
+    count: end - start,
+  }
+  if (type === 'insert') next.added = true
+  if (type === 'delete') next.removed = true
+
+  const previous = changes[changes.length - 1]
+  if (
+    previous &&
+    Boolean(previous.added) === Boolean(next.added) &&
+    Boolean(previous.removed) === Boolean(next.removed)
+  ) {
+    previous.value += next.value
+    previous.count = (previous.count ?? 0) + (next.count ?? 0)
+  } else {
+    changes.push(next)
+  }
+}
+
+function createExecution(timeout: number | undefined): DiffExecution {
+  const resolvedTimeout = timeout ?? 5000
+  if (
+    resolvedTimeout !== Infinity &&
+    (!Number.isFinite(resolvedTimeout) || resolvedTimeout < 0)
+  ) {
+    throw new RangeError('Diff timeout must be a non-negative number or Infinity')
+  }
+
+  return {
+    deadline:
+      resolvedTimeout === Infinity ? Infinity : Date.now() + resolvedTimeout,
+    timeout: resolvedTimeout,
+    checks: 0,
+  }
+}
+
+function checkDeadline(execution: DiffExecution, force: boolean = false): void {
+  execution.checks++
+  if (
+    execution.deadline !== Infinity &&
+    (force || (execution.checks & 1023) === 0) &&
+    Date.now() >= execution.deadline
+  ) {
+    throw new DiffTimeoutError(execution.timeout)
+  }
 }
 
 /**
@@ -258,6 +393,10 @@ function pathToChanges<T>(
  * // ]
  * ```
  */
-export function myersDiffString(oldStr: string, newStr: string): DiffResult {
-  return myersDiff([...oldStr], [...newStr])
+export function myersDiffString(
+  oldStr: string,
+  newStr: string,
+  options?: MyersDiffOptions
+): DiffResult {
+  return myersDiff([...oldStr], [...newStr], undefined, options)
 }

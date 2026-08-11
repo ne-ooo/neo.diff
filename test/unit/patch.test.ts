@@ -66,6 +66,23 @@ describe('createPatch', () => {
     expect(patch.hunks).toHaveLength(1)
     // With context=1, should include 1 line before and after the change
   })
+
+  it('should merge nearby changes into one context hunk', () => {
+    const old = 'a\nb\nc\nd\ne'
+    const newText = 'A\nb\nc\nd\nE'
+
+    const patch = createPatch(old, newText, 'file.txt', 'file.txt', {
+      context: 3,
+    })
+
+    expect(patch.hunks).toHaveLength(1)
+  })
+
+  it('should reject invalid context values', () => {
+    expect(() =>
+      createPatch('old', 'new', 'file.txt', 'file.txt', { context: -1 })
+    ).toThrow('Patch context must be a non-negative safe integer')
+  })
 })
 
 describe('formatPatch', () => {
@@ -174,6 +191,31 @@ describe('parsePatch', () => {
 
     expect(patches).toHaveLength(1)
   })
+
+  it('should parse deleted content beginning with a file-header prefix', () => {
+    const patchStr = `--- file.txt
++++ file.txt
+@@ -1,1 +1,1 @@
+--- literal
++replacement`
+
+    const patches = parsePatch(patchStr, { strict: true })
+
+    expect(patches).toHaveLength(1)
+    expect(patches[0]!.hunks[0]!.lines).toEqual([
+      '--- literal',
+      '+replacement',
+    ])
+  })
+
+  it('should parse CRLF patch transport without retaining carriage returns', () => {
+    const patchStr =
+      '--- file.txt\r\n+++ file.txt\r\n@@ -1,1 +1,1 @@\r\n-old\r\n+new\r\n'
+
+    const patches = parsePatch(patchStr, { strict: true })
+
+    expect(patches[0]!.hunks[0]!.lines).toEqual(['-old', '+new'])
+  })
 })
 
 describe('applyPatch', () => {
@@ -190,7 +232,7 @@ describe('applyPatch', () => {
     const result = applyPatch(source, patchStr)
 
     expect(result.success).toBe(true)
-    expect(result.content).toBe('line 1\nmodified\nline 3')
+    expect(result.content).toBe('line 1\nmodified\nline 3\n')
   })
 
   it('should apply patch with added lines', () => {
@@ -205,7 +247,7 @@ describe('applyPatch', () => {
     const result = applyPatch(source, patchStr)
 
     expect(result.success).toBe(true)
-    expect(result.content).toBe('line 1\nline 2\nline 3')
+    expect(result.content).toBe('line 1\nline 2\nline 3\n')
   })
 
   it('should apply patch with removed lines', () => {
@@ -220,7 +262,7 @@ describe('applyPatch', () => {
     const result = applyPatch(source, patchStr)
 
     expect(result.success).toBe(true)
-    expect(result.content).toBe('line 1\nline 2')
+    expect(result.content).toBe('line 1\nline 2\n')
   })
 
   it('should return failure for failed patch', () => {
@@ -260,6 +302,47 @@ describe('applyPatch', () => {
     expect(result.success).toBe(true)
     expect(result.content).toBe('line 1\nmodified\nline 3')
   })
+
+  it('should round-trip empty, terminated, and unterminated files', () => {
+    const values = ['', 'hello', 'hello\n', 'a\nb', 'a\nb\n']
+
+    for (const old of values) {
+      for (const newText of values) {
+        const patch = formatPatch(
+          createPatch(old, newText, 'file.txt', 'file.txt')
+        )
+        const result = applyPatch(old, patch)
+
+        expect(result.success, `${JSON.stringify(old)} -> ${JSON.stringify(newText)}`).toBe(true)
+        expect(result.content).toBe(newText)
+      }
+    }
+  })
+
+  it('should preserve CRLF style when applying a generated patch', () => {
+    const old = 'line 1\r\nline 2\r\n'
+    const newText = 'line 1\r\nmodified\r\n'
+    const patch = formatPatch(createPatch(old, newText, 'file.txt', 'file.txt'))
+
+    const result = applyPatch(old, patch)
+
+    expect(result.success).toBe(true)
+    expect(result.content).toBe(newText)
+  })
+
+  it('should reject malformed hunk counts before applying', () => {
+    const patchStr = `--- file.txt
++++ file.txt
+@@ -1,99 +1,99 @@
+-old
++new`
+
+    const result = applyPatch('old', patchStr)
+
+    expect(result.success).toBe(false)
+    expect(result.content).toBe('old')
+    expect(result.appliedHunks).toBe(0)
+  })
 })
 
 describe('applyPatches', () => {
@@ -287,7 +370,7 @@ describe('applyPatches', () => {
 
     const result2 = applyPatch(result1.content, patch2Str)
     expect(result2.success).toBe(true)
-    expect(result2.content).toBe('line 1\nmodified\nline 3\nline 4')
+    expect(result2.content).toBe('line 1\nmodified\nline 3\nline 4\n')
   })
 
   it('should return failure if any patch fails', () => {
@@ -355,6 +438,14 @@ describe('validatePatch', () => {
 
     expect(validatePatch(invalidPatch)).toBe(false)
   })
+
+  it('should accept zero-length ranges for empty files', () => {
+    const patch = createPatch('', 'created\n', 'old.txt', 'new.txt')
+
+    expect(patch.hunks[0]!.oldStart).toBe(0)
+    expect(patch.hunks[0]!.oldLines).toBe(0)
+    expect(validatePatch(patch)).toBe(true)
+  })
 })
 
 describe('parseMultiplePatches', () => {
@@ -378,12 +469,12 @@ describe('parseMultiplePatches', () => {
   it('parses two concatenated patches', () => {
     const patchStr = `--- file-a.txt
 +++ file-a.txt
-@@ -1,2 +1,2 @@
+@@ -1,1 +1,1 @@
 -old a
 +new a
 --- file-b.txt
 +++ file-b.txt
-@@ -1,2 +1,2 @@
+@@ -1,1 +1,1 @@
 -old b
 +new b`
 

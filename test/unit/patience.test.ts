@@ -6,6 +6,12 @@ import { describe, it, expect } from 'vitest'
 import { patienceDiff, patienceDiffString } from '../../src/core/patience.js'
 
 describe('patienceDiff', () => {
+  it('should enforce the computation timeout', () => {
+    expect(() =>
+      patienceDiff(['a'], ['b'], undefined, { timeout: 0 })
+    ).toThrow('Diff computation exceeded timeout of 0ms')
+  })
+
   it('should diff identical sequences', () => {
     const result = patienceDiff(['a', 'b', 'c'], ['a', 'b', 'c'])
     expect(result).toHaveLength(3)
@@ -81,6 +87,25 @@ describe('patienceDiff', () => {
     expect(result[0]!.value).toBe('A')
     expect(result[1]!.value).toBe('B')
     expect(result[2]!.value).toBe('C')
+  })
+
+  it('should preserve strict equality semantics for NaN', () => {
+    const result = patienceDiff([Number.NaN], [Number.NaN])
+
+    expect(result).toEqual([
+      { value: 'NaN', removed: true, count: 1 },
+      { value: 'NaN', added: true, count: 1 },
+    ])
+  })
+
+  it('should handle large unique inputs without quadratic matching', () => {
+    const sequence = Array.from({ length: 20_000 }, (_, index) => `line-${index}`)
+    const result = patienceDiff(sequence, sequence, undefined, {
+      timeout: 1000,
+    })
+
+    expect(result).toHaveLength(sequence.length)
+    expect(result.every((change) => !change.added && !change.removed)).toBe(true)
   })
 
   it('should produce readable diffs for code', () => {

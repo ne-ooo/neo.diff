@@ -240,7 +240,7 @@ describe('TODO 9: Diagnostic failure info from applyPatch', () => {
     const result = applyPatch(source, patchStr)
 
     expect(result.success).toBe(true)
-    expect(result.content).toBe('line 1\nmodified\nline 3')
+    expect(result.content).toBe('line 1\nmodified\nline 3\n')
     expect(result.appliedHunks).toBe(1)
     expect(result.totalHunks).toBe(1)
     expect(result.rejected).toBeUndefined()
@@ -401,37 +401,26 @@ describe('TODO 12: Algorithm dispatch in text diff functions', () => {
   })
 })
 
-// ─── TODO 13: Histogram algorithm throws ──────────────────────────────────
+// ─── TODO 13: Histogram algorithm implementation ──────────────────────────
 
-describe('TODO 13: Histogram algorithm throws', () => {
-  it('diffLines should throw for algorithm: histogram', () => {
-    expect(() =>
-      diffLines('a', 'b', { algorithm: 'histogram' })
-    ).toThrow('Histogram diff algorithm is not yet implemented')
+describe('TODO 13: Histogram algorithm implementation', () => {
+  it.each([
+    ['lines', (oldText: string, newText: string) => diffLines(oldText, newText, { algorithm: 'histogram' })],
+    ['words', (oldText: string, newText: string) => diffWords(oldText, newText, { algorithm: 'histogram' })],
+    ['chars', (oldText: string, newText: string) => diffChars(oldText, newText, { algorithm: 'histogram' })],
+    ['sentences', (oldText: string, newText: string) => diffSentences(oldText, newText, { algorithm: 'histogram' })],
+  ])('should produce a %s diff', (_name, diff) => {
+    const result = diff('alpha', 'beta')
+    expect(result.some((change) => change.removed)).toBe(true)
+    expect(result.some((change) => change.added)).toBe(true)
   })
 
-  it('diffWords should throw for algorithm: histogram', () => {
-    expect(() =>
-      diffWords('a', 'b', { algorithm: 'histogram' })
-    ).toThrow('Histogram diff algorithm is not yet implemented')
-  })
-
-  it('diffChars should throw for algorithm: histogram', () => {
-    expect(() =>
-      diffChars('a', 'b', { algorithm: 'histogram' })
-    ).toThrow('Histogram diff algorithm is not yet implemented')
-  })
-
-  it('diffSentences should throw for algorithm: histogram', () => {
-    expect(() =>
-      diffSentences('a.', 'b.', { algorithm: 'histogram' })
-    ).toThrow('Histogram diff algorithm is not yet implemented')
-  })
-
-  it('diffLinesHistogram should throw', () => {
-    expect(() => diffLinesHistogram('a', 'b')).toThrow(
-      'Histogram diff algorithm is not yet implemented'
-    )
+  it('diffLinesHistogram should return a real diff', () => {
+    const result = diffLinesHistogram('a', 'b')
+    expect(result).toEqual([
+      { value: 'a', removed: true, count: 1 },
+      { value: 'b', added: true, count: 1 },
+    ])
   })
 })
 

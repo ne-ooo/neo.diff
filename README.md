@@ -4,12 +4,12 @@
 
 ## Features
 
-- 🚀 **Fast**: 1.16M ops/sec for small text, 811K ops/sec for objects
-- 📦 **Tiny**: 12 KB minified, 3.99 KB gzipped (**86% smaller** than diff package)
-- 🌳 **Tree-shakeable**: Import only what you need (~50-200 bytes per function)
+- 🚀 **Performance-focused**: Linear-space Myers and optimized Patience implementations
+- 📦 **Zero runtime dependencies**: Dual ESM/CJS builds with declaration files
+- 🌳 **Tree-shakeable**: Root and category-level exports
 - 🎯 **TypeScript-first**: Full type safety with strict mode
 - 🔋 **Zero dependencies**: No runtime dependencies
-- 🎨 **Multiple algorithms**: Myers (fast) and Patience (readable)
+- 🎨 **Multiple algorithms**: Myers, Patience, Histogram, and explicit LCS
 - 📝 **Text diffing**: Lines, words, characters, sentences
 - 🏗️ **Structured diffing**: JSON, arrays, objects (microdiff-style)
 - 🩹 **Patch support**: Generate, apply, and parse unified diff patches
@@ -35,9 +35,9 @@ const lineDiff = diffLines(
 );
 // => [
 //   { value: 'line 1\n', count: 1 },
-//   { value: 'line 2', removed: true, count: 1 },
-//   { value: 'modified', added: true, count: 1 },
-//   { value: '\nline 3', count: 1 }
+//   { value: 'line 2\n', removed: true, count: 1 },
+//   { value: 'modified\n', added: true, count: 1 },
+//   { value: 'line 3', count: 1 }
 // ]
 
 // Word-by-word diff
@@ -98,7 +98,7 @@ const formatted = formatPatch(patch);
 
 // Apply patch
 const result = applyPatch(old, formatted);
-// => 'line 1\nmodified\nline 3'
+// => { success: true, content: 'line 1\nmodified\nline 3', ... }
 ```
 
 ## API Documentation
@@ -117,7 +117,12 @@ diffLines("line 1\nline 2", "line 1\nline 3");
 
 - `ignoreWhitespace`: Ignore whitespace differences
 - `ignoreCase`: Ignore case differences
-- `context`: Number of context lines for patches (default: 3)
+- `algorithm`: `myers` (default), `patience`, `histogram`, or `lcs`
+- `timeout`: Maximum synchronous computation time in milliseconds (default: 5000)
+- `normalizeLineEndings`: Normalize CRLF/CR to LF for line diffs (default: true)
+
+`useWorker: true` is rejected by synchronous APIs. Worker execution requires a
+future asynchronous API and is not silently simulated on the calling thread.
 
 #### `diffLinesPatiently(oldText, newText, options?)`
 
@@ -194,7 +199,9 @@ Create a formatted unified diff patch in one step.
 
 #### `applyPatch(source, patch, options?)`
 
-Apply a unified diff patch to source text. Returns patched string or null if failed.
+Apply a validated unified diff patch to source text. Returns a `PatchResult`
+with the resulting content, applied-hunk count, and rejected-hunk diagnostics.
+CRLF style and final-newline markers are preserved.
 
 ```typescript
 applyPatch(source, patchString, { fuzzFactor: 2 });
@@ -218,6 +225,15 @@ Myers diff algorithm for any sequence. Fast general-purpose algorithm.
 
 Patience diff algorithm. Better for code with moved sections.
 
+#### `histogramDiff(oldSeq, newSeq, equals?, options?)`
+
+Histogram-style diff using low-frequency anchors and a Myers fallback.
+
+#### `lcsDiff(oldSeq, newSeq, equals?, options?)`
+
+Explicit dynamic-programming longest-common-subsequence diff. Its quadratic
+matrix is capped at 10,000,000 cells to avoid accidental memory exhaustion.
+
 ### Utilities
 
 #### `computeLCS(oldSeq, newSeq, equals?)`
@@ -238,61 +254,21 @@ Normalize text for comparison.
 
 ## Performance
 
-| Operation                   | Ops/sec   | Mean Time |
-| --------------------------- | --------- | --------- |
-| **Small text (3 lines)**    | 1,164,097 | 0.9 μs    |
-| **Medium text (100 lines)** | 55,065    | 18.2 μs   |
-| **Large text (1000 lines)** | 754       | 1.33 ms   |
-| **Small object (3 keys)**   | 811,201   | 1.2 μs    |
-| **Config diff**             | 850,871   | 1.2 μs    |
-| **API response diff**       | 134,551   | 7.4 μs    |
-
-### Algorithm Comparison
-
-- **Myers**: 23x faster for large files, best general-purpose choice
-- **Patience**: 1.1x faster for code with moved blocks, more readable output
-
-## Bundle Size
-
-| Metric          | Size                  | Comparison                    |
-| --------------- | --------------------- | ----------------------------- |
-| **Minified**    | 12 KB                 | 86% smaller than diff (88 KB) |
-| **Gzipped**     | 3.99 KB               | Excellent for CDN             |
-| **Tree-shaken** | 50-200 bytes/function | Import only what you need     |
-
-## Why Choose neo.diff?
-
-### vs `diff` package (88 KB, 20M downloads/week)
-
-- ✅ **86% smaller** (12 KB vs 88 KB)
-- ✅ **TypeScript-first** (diff has community types only)
-- ✅ **Tree-shakeable** (diff is all-or-nothing)
-- ✅ **Modern ESM** (diff is CommonJS-first)
-- ✅ **Comparable performance** (sometimes faster)
-
-### vs `fast-diff` (5 KB, 3M downloads/week)
-
-- ✅ **More features** (patches, structured diff, multiple algorithms)
-- ✅ **TypeScript native** (fast-diff has no types)
-- ✅ **Better API** (more intuitive, better documented)
-- ⚠️ **Slightly larger** (12 KB vs 5 KB, but way more functionality)
-
-### vs `microdiff` (1 KB, 5M downloads/week)
-
-- ✅ **Text diffing** (microdiff only does objects)
-- ✅ **Patch support** (microdiff has none)
-- ✅ **Multiple algorithms** (microdiff has one approach)
-- ⚠️ **Larger** (12 KB vs 1 KB, but microdiff is object-only)
+The checked-in Vitest benchmarks compare line/word operations with `diff`,
+object operations with `microdiff`, and all four built-in algorithms on the
+same inputs. Results vary by runtime and hardware, so this README does not
+embed unrepeatable throughput or bundle-size claims. See [BENCHMARKS.md](./BENCHMARKS.md)
+for the benchmark matrix and exact commands.
 
 ## Tree-Shaking
 
 Import only what you need:
 
 ```typescript
-// Full bundle (~12 KB)
+// Full public API
 import * as diff from "@lpm.dev/neo.diff";
 
-// Single function (~50-200 bytes)
+// Named import (available for bundler tree-shaking)
 import { diffLines } from "@lpm.dev/neo.diff";
 
 // Category import
@@ -306,10 +282,12 @@ import { diffJson, diffObjects } from "@lpm.dev/neo.diff/structured";
 
 ```typescript
 interface DiffOptions {
-  context?: number; // Number of context lines (default: 3)
   ignoreWhitespace?: boolean; // Ignore whitespace (default: false)
   ignoreCase?: boolean; // Ignore case (default: false)
   algorithm?: "myers" | "patience" | "histogram" | "lcs";
+  timeout?: number; // Maximum synchronous computation time (default: 5000ms)
+  useWorker?: boolean; // true throws in synchronous APIs (reserved for async)
+  normalizeLineEndings?: boolean; // CRLF/CR to LF in diffLines (default: true)
 }
 ```
 

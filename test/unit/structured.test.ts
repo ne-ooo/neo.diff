@@ -300,4 +300,166 @@ describe('applyChanges', () => {
 
     expect(result).toEqual(newObj)
   })
+
+  it('should preserve primitive types when diffing arrays', () => {
+    const old = { values: [1, true, null] }
+    const newObj = { values: ['1', 'true', 'null'] }
+
+    const changes = diffObjects(old, newObj)
+    const result = applyChanges(old, changes)
+
+    expect(changes.length).toBeGreaterThan(0)
+    expect(result).toEqual(newObj)
+  })
+
+  it('should round-trip primitive array insertions', () => {
+    const old = { values: [1, 3] }
+    const newObj = { values: [1, 2, 3] }
+
+    const changes = diffObjects(old, newObj)
+    const result = applyChanges(old, changes)
+
+    expect(result).toEqual(newObj)
+  })
+
+  it('should round-trip multiple primitive array removals', () => {
+    const old = { values: [1, 2, 3, 4] }
+    const newObj = { values: [1, 4] }
+
+    const changes = diffObjects(old, newObj)
+    const result = applyChanges(old, changes)
+
+    expect(result).toEqual(newObj)
+  })
+
+  it('should round-trip Maps without stringifying their keys', () => {
+    const old = {
+      values: new Map<string | number, unknown>([
+        [1, 'number'],
+        ['1', 'string'],
+        ['changed', 1],
+      ]),
+    }
+    const newObj = {
+      values: new Map<string | number, unknown>([
+        [1, 'updated number'],
+        ['1', 'string'],
+        ['changed', 2],
+        ['added', true],
+      ]),
+    }
+
+    const changes = diffObjects(old, newObj)
+    const result = applyChanges(old, changes)
+
+    expect(result).toEqual(newObj)
+  })
+
+  it('should atomically round-trip Maps with object keys', () => {
+    const oldKey = { id: 1 }
+    const newKey = { id: 1 }
+    const old = { values: new Map([[oldKey, 'old']]) }
+    const newObj = { values: new Map([[newKey, 'new']]) }
+
+    const changes = diffObjects(old, newObj)
+    const result = applyChanges(old, changes)
+
+    expect(changes).toHaveLength(1)
+    expect(changes[0]!.path).toEqual(['values'])
+    expect(result).toEqual(newObj)
+  })
+
+  it('should not report false changes for repeated shared references', () => {
+    const shared = { value: 1 }
+    const old = { first: shared, second: shared }
+    const newObj = { first: { value: 1 }, second: { value: 1 } }
+
+    expect(diffObjects(old, newObj)).toEqual([])
+  })
+
+  it('should compare isomorphic circular references by object pair', () => {
+    const old: Record<string, unknown> = { value: 1 }
+    old.self = old
+    const newObj: Record<string, unknown> = { value: 1 }
+    newObj.self = newObj
+
+    expect(diffObjects(old, newObj)).toEqual([])
+  })
+
+  it('should handle circular arrays without recursing forever', () => {
+    const old: unknown[] = []
+    old.push(old)
+    const newArray: unknown[] = []
+    newArray.push(newArray)
+
+    expect(diffObjects({ values: old }, { values: newArray })).toEqual([])
+  })
+
+  it('should reject __proto__ prototype pollution paths', () => {
+    const changes = [
+      {
+        type: 'CREATE' as const,
+        path: ['__proto__', 'polluted'],
+        value: true,
+      },
+    ]
+
+    expect(() => applyChanges({}, changes)).toThrow(
+      'Unsafe change path segment: "__proto__"'
+    )
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined()
+  })
+
+  it('should reject constructor.prototype pollution paths', () => {
+    const changes = [
+      {
+        type: 'CREATE' as const,
+        path: ['constructor', 'prototype', 'polluted'],
+        value: true,
+      },
+    ]
+
+    expect(() => applyChanges({}, changes)).toThrow(
+      'Unsafe change path segment: "constructor"'
+    )
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined()
+  })
+
+  it('should not traverse inherited object properties', () => {
+    const changes = [
+      {
+        type: 'CREATE' as const,
+        path: ['toString', 'safe'],
+        value: true,
+      },
+    ]
+
+    const result = applyChanges({}, changes)
+
+    expect(result).toEqual({ toString: { safe: true } })
+    expect(
+      (Object.prototype.toString as unknown as Record<string, unknown>).safe
+    ).toBeUndefined()
+  })
+
+  it('should clone object change values before later traversal', () => {
+    const externalValue: Record<string, unknown> = {}
+    const changes = [
+      {
+        type: 'CREATE' as const,
+        path: ['nested'],
+        value: externalValue,
+      },
+      {
+        type: 'CREATE' as const,
+        path: ['nested', 'safe'],
+        value: true,
+      },
+    ]
+
+    const result = applyChanges({}, changes)
+
+    expect(result).toEqual({ nested: { safe: true } })
+    expect(externalValue).toEqual({})
+  })
 })
