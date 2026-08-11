@@ -1,11 +1,11 @@
 /**
  * Performance benchmarks comparing different algorithms
  *
- * Myers vs Patience for various use cases
+ * Myers, Patience, Histogram, and LCS for representative use cases.
  */
 
 import { bench, describe } from 'vitest'
-import { diffLines, diffLinesPatiently } from '../../src/index.js'
+import { diffLines } from '../../src/index.js'
 
 // Test data
 const smallText = Array.from({ length: 10 }, (_, i) => `line ${i + 1}`).join('\n')
@@ -42,47 +42,79 @@ import B from 'b'
 
 export { test }`
 
-describe('Myers vs Patience - Small text (10 lines)', () => {
+describe('Algorithm comparison - Small text (10 lines)', () => {
   bench('Myers algorithm', () => {
     diffLines(smallText, smallTextModified)
   })
 
   bench('Patience algorithm', () => {
-    diffLinesPatiently(smallText, smallTextModified)
+    diffLines(smallText, smallTextModified, { algorithm: 'patience' })
+  })
+
+  bench('Histogram algorithm', () => {
+    diffLines(smallText, smallTextModified, { algorithm: 'histogram' })
+  })
+
+  bench('LCS algorithm', () => {
+    diffLines(smallText, smallTextModified, { algorithm: 'lcs' })
   })
 })
 
-describe('Myers vs Patience - Medium text (100 lines)', () => {
+describe('Algorithm comparison - Medium text (100 lines)', () => {
   bench('Myers algorithm', () => {
     diffLines(mediumText, mediumTextModified)
   })
 
   bench('Patience algorithm', () => {
-    diffLinesPatiently(mediumText, mediumTextModified)
+    diffLines(mediumText, mediumTextModified, { algorithm: 'patience' })
+  })
+
+  bench('Histogram algorithm', () => {
+    diffLines(mediumText, mediumTextModified, { algorithm: 'histogram' })
+  })
+
+  bench('LCS algorithm', () => {
+    diffLines(mediumText, mediumTextModified, { algorithm: 'lcs' })
   })
 })
 
-describe('Myers vs Patience - Large text (1000 lines)', () => {
+describe('Algorithm comparison - Large text (1000 lines)', () => {
   bench('Myers algorithm', () => {
     diffLines(largeText, largeTextModified)
   })
 
   bench('Patience algorithm', () => {
-    diffLinesPatiently(largeText, largeTextModified)
+    diffLines(largeText, largeTextModified, { algorithm: 'patience' })
+  })
+
+  bench('Histogram algorithm', () => {
+    diffLines(largeText, largeTextModified, { algorithm: 'histogram' })
+  })
+
+  bench('LCS algorithm', () => {
+    diffLines(largeText, largeTextModified, { algorithm: 'lcs' })
   })
 })
 
-describe('Myers vs Patience - Code with moved blocks', () => {
+describe('Algorithm comparison - Code with moved blocks', () => {
   bench('Myers algorithm', () => {
     diffLines(codeWithMoves, codeWithMovesReordered)
   })
 
-  bench('Patience algorithm (should be better)', () => {
-    diffLinesPatiently(codeWithMoves, codeWithMovesReordered)
+  bench('Patience algorithm', () => {
+    diffLines(codeWithMoves, codeWithMovesReordered, { algorithm: 'patience' })
+  })
+
+  bench('Histogram algorithm', () => {
+    diffLines(codeWithMoves, codeWithMovesReordered, { algorithm: 'histogram' })
+  })
+
+  bench('LCS algorithm', () => {
+    diffLines(codeWithMoves, codeWithMovesReordered, { algorithm: 'lcs' })
   })
 })
 
-describe('Identical text (worst case)', () => {
+describe('Identical text (shared-prefix case)', () => {
   const identical = Array.from({ length: 100 }, (_, i) => `line ${i}`).join('\n')
 
   bench('Myers - identical text', () => {
@@ -90,11 +122,19 @@ describe('Identical text (worst case)', () => {
   })
 
   bench('Patience - identical text', () => {
-    diffLinesPatiently(identical, identical)
+    diffLines(identical, identical, { algorithm: 'patience' })
+  })
+
+  bench('Histogram - identical text', () => {
+    diffLines(identical, identical, { algorithm: 'histogram' })
+  })
+
+  bench('LCS - identical text', () => {
+    diffLines(identical, identical, { algorithm: 'lcs' })
   })
 })
 
-describe('Completely different text (worst case)', () => {
+describe('Completely different text (high edit distance)', () => {
   const text1 = Array.from({ length: 100 }, (_, i) => `old ${i}`).join('\n')
   const text2 = Array.from({ length: 100 }, (_, i) => `new ${i}`).join('\n')
 
@@ -103,6 +143,14 @@ describe('Completely different text (worst case)', () => {
   })
 
   bench('Patience - completely different', () => {
-    diffLinesPatiently(text1, text2)
+    diffLines(text1, text2, { algorithm: 'patience' })
+  })
+
+  bench('Histogram - completely different', () => {
+    diffLines(text1, text2, { algorithm: 'histogram' })
+  })
+
+  bench('LCS - completely different', () => {
+    diffLines(text1, text2, { algorithm: 'lcs' })
   })
 })

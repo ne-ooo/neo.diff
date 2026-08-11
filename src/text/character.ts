@@ -6,9 +6,12 @@
 
 import { myersDiff, myersDiffString } from '../core/myers.js'
 import { patienceDiff } from '../core/patience.js'
+import { histogramDiff } from '../core/histogram.js'
+import { lcsDiff } from '../core/lcs.js'
 import { normalizeText } from '../core/common.js'
 import type { DiffResult, DiffOptions } from '../types.js'
-import { tokenizeChars } from './tokenize.js'
+import { isAsciiText, tokenizeChars } from './tokenize.js'
+import { assertSynchronousDiff } from './options.js'
 
 /**
  * Diff two texts character by character
@@ -37,6 +40,8 @@ export function diffChars(
   newText: string,
   options?: DiffOptions
 ): DiffResult {
+  assertSynchronousDiff(options)
+
   // Apply options to text before diffing
   let oldProcessed = oldText
   let newProcessed = newText
@@ -53,16 +58,78 @@ export function diffChars(
 
   // Dispatch to selected algorithm
   const algorithm = options?.algorithm ?? 'myers'
+  if (
+    algorithm === 'myers' &&
+    isAsciiText(oldProcessed) &&
+    isAsciiText(newProcessed)
+  ) {
+    return diffAsciiChars(oldProcessed, newProcessed, options?.timeout)
+  }
+
+  // Every algorithm operates on the same grapheme clusters.
+  const oldChars = tokenizeChars(oldProcessed)
+  const newChars = tokenizeChars(newProcessed)
+
   if (algorithm === 'patience') {
-    const oldChars = tokenizeChars(oldProcessed)
-    const newChars = tokenizeChars(newProcessed)
-    return patienceDiff(oldChars, newChars)
+    return patienceDiff(oldChars, newChars, undefined, {
+      timeout: options?.timeout,
+    })
   }
   if (algorithm === 'histogram') {
-    throw new Error(
-      'Histogram diff algorithm is not yet implemented. Use "myers" or "patience" instead.'
-    )
+    return histogramDiff(oldChars, newChars, undefined, {
+      timeout: options?.timeout,
+    })
   }
-  // Use the optimized string diff from Myers
-  return myersDiffString(oldProcessed, newProcessed)
+  if (algorithm === 'lcs') {
+    return lcsDiff(oldChars, newChars, undefined, {
+      timeout: options?.timeout,
+    })
+  }
+  return myersDiff(oldChars, newChars, undefined, {
+    timeout: options?.timeout,
+  })
+}
+
+function diffAsciiChars(
+  oldText: string,
+  newText: string,
+  timeout: number | undefined
+): DiffResult {
+  let prefixLength = 0
+  const sharedLength = Math.min(oldText.length, newText.length)
+  while (
+    prefixLength < sharedLength &&
+    oldText.charCodeAt(prefixLength) === newText.charCodeAt(prefixLength)
+  ) {
+    prefixLength++
+  }
+
+  let suffixLength = 0
+  while (
+    suffixLength < sharedLength - prefixLength &&
+    oldText.charCodeAt(oldText.length - suffixLength - 1) ===
+      newText.charCodeAt(newText.length - suffixLength - 1)
+  ) {
+    suffixLength++
+  }
+
+  const changes = myersDiffString(
+    oldText.slice(prefixLength, oldText.length - suffixLength),
+    newText.slice(prefixLength, newText.length - suffixLength),
+    { timeout }
+  )
+
+  if (prefixLength > 0) {
+    changes.unshift({
+      value: oldText.slice(0, prefixLength),
+      count: prefixLength,
+    })
+  }
+  if (suffixLength > 0) {
+    changes.push({
+      value: oldText.slice(oldText.length - suffixLength),
+      count: suffixLength,
+    })
+  }
+  return changes
 }

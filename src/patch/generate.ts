@@ -50,12 +50,18 @@ export function createPatch(
   const changes = diffLines(oldStr, newStr, options)
 
   // Convert to hunks
-  const hunks = createHunks(changes, context)
+  const hunks = createHunks(
+    changes,
+    context,
+    hasUnterminatedFinalLine(oldStr),
+    hasUnterminatedFinalLine(newStr)
+  )
 
   return {
     oldFileName: oldFileName ?? 'a',
     newFileName: newFileName ?? 'b',
     hunks,
+    newlineAtEnd: options?.newlineAtEnd !== false,
   }
 }
 
@@ -110,7 +116,8 @@ export function formatPatch(
     lines.push(formatHunk(hunk))
   }
 
-  return lines.join('\n')
+  const formatted = lines.join('\n')
+  return patch.newlineAtEnd === false ? formatted : `${formatted}\n`
 }
 
 /**
@@ -127,8 +134,22 @@ function formatHunk(hunk: Hunk): string {
     `@@ -${hunk.oldStart},${hunk.oldLines} +${hunk.newStart},${hunk.newLines} @@`
   )
 
-  // Hunk lines
-  lines.push(...hunk.lines)
+  const lastOldLine = findLastHunkLine(hunk.lines, 'old')
+  const lastNewLine = findLastHunkLine(hunk.lines, 'new')
+
+  for (let i = 0; i < hunk.lines.length; i++) {
+    lines.push(hunk.lines[i]!)
+    if (hunk.oldNoNewlineAtEnd && i === lastOldLine) {
+      lines.push('\\ No newline at end of file')
+    }
+    if (
+      hunk.newNoNewlineAtEnd &&
+      i === lastNewLine &&
+      !(hunk.oldNoNewlineAtEnd && i === lastOldLine)
+    ) {
+      lines.push('\\ No newline at end of file')
+    }
+  }
 
   return lines.join('\n')
 }
@@ -142,100 +163,96 @@ function formatHunk(hunk: Hunk): string {
  * @param context - Number of context lines
  * @returns Array of hunks
  */
-function createHunks(changes: DiffResult, context: number): Hunk[] {
-  if (changes.length === 0) {
-    return []
+interface HunkEntry {
+  operation: ' ' | '-' | '+'
+  text: string
+}
+
+interface HunkRange {
+  start: number
+  end: number
+}
+
+function createHunks(
+  changes: DiffResult,
+  context: number,
+  oldNoNewlineAtEnd: boolean,
+  newNoNewlineAtEnd: boolean
+): Hunk[] {
+  if (!Number.isSafeInteger(context) || context < 0) {
+    throw new RangeError('Patch context must be a non-negative safe integer')
   }
 
-  const hunks: Hunk[] = []
-  let currentHunk: Hunk | null = null
+  const entries = changes.flatMap<HunkEntry>((change) => {
+    const operation = change.removed ? '-' : change.added ? '+' : ' '
+    return splitDiffLines(change.value).map((text) => ({ operation, text }))
+  })
+  const changedIndices = entries.flatMap((entry, index) =>
+    entry.operation === ' ' ? [] : [index]
+  )
 
-  let oldLine = 1
-  let newLine = 1
+  if (changedIndices.length === 0) return []
 
-  // BUG-4 fix: buffer recent unchanged lines so they can be prepended as leading context
-  const pendingContext: Array<{ text: string; oldLine: number; newLine: number }> = []
-
-  for (const change of changes) {
-    const count = change.count ?? 1
-    const lines = change.value.split('\n')
-    if (lines[lines.length - 1] === '') {
-      lines.pop() // Remove empty line from split
+  const ranges: HunkRange[] = []
+  for (const index of changedIndices) {
+    const nextRange = {
+      start: Math.max(0, index - context),
+      end: Math.min(entries.length - 1, index + context),
     }
-
-    if (change.added || change.removed) {
-      // Start new hunk if needed
-      if (!currentHunk) {
-        // Take up to `context` buffered lines as leading context
-        const leading = pendingContext.slice(-context)
-        const hunkOldStart = leading.length > 0 ? leading[0]!.oldLine : oldLine
-        const hunkNewStart = leading.length > 0 ? leading[0]!.newLine : newLine
-
-        currentHunk = {
-          oldStart: hunkOldStart,
-          newStart: hunkNewStart,
-          oldLines: leading.length,
-          newLines: leading.length,
-          lines: leading.map((c) => ` ${c.text}`),
-        }
-        pendingContext.length = 0
-      }
-
-      // Add changed lines
-      for (const line of lines) {
-        if (change.removed) {
-          currentHunk.lines.push(`-${line}`)
-          currentHunk.oldLines++
-        } else if (change.added) {
-          currentHunk.lines.push(`+${line}`)
-          currentHunk.newLines++
-        }
-      }
-
-      if (change.removed) {
-        oldLine += count
-      } else if (change.added) {
-        newLine += count
-      }
+    const previous = ranges[ranges.length - 1]
+    if (previous && nextRange.start <= previous.end + 1) {
+      previous.end = Math.max(previous.end, nextRange.end)
     } else {
-      // Unchanged lines
-      if (currentHunk) {
-        // Add trailing context (up to `context` lines), then close hunk
-        const trailingCount = Math.min(lines.length, context)
-        for (let i = 0; i < trailingCount; i++) {
-          currentHunk.lines.push(` ${lines[i]!}`)
-          currentHunk.oldLines++
-          currentHunk.newLines++
-        }
-        hunks.push(currentHunk)
-        currentHunk = null
-
-        // Buffer remaining lines (beyond trailing context) for the next hunk's leading context
-        for (let i = trailingCount; i < lines.length; i++) {
-          pendingContext.push({ text: lines[i]!, oldLine: oldLine + i, newLine: newLine + i })
-        }
-        if (pendingContext.length > context) {
-          pendingContext.splice(0, pendingContext.length - context)
-        }
-      } else {
-        // No active hunk — buffer these unchanged lines for potential leading context
-        for (let i = 0; i < lines.length; i++) {
-          pendingContext.push({ text: lines[i]!, oldLine: oldLine + i, newLine: newLine + i })
-        }
-        if (pendingContext.length > context) {
-          pendingContext.splice(0, pendingContext.length - context)
-        }
-      }
-
-      oldLine += count
-      newLine += count
+      ranges.push(nextRange)
     }
   }
 
-  // Add remaining hunk
-  if (currentHunk) {
-    hunks.push(currentHunk)
-  }
+  const totalOldLines = entries.filter((entry) => entry.operation !== '+').length
+  const totalNewLines = entries.filter((entry) => entry.operation !== '-').length
 
-  return hunks
+  return ranges.map(({ start, end }) => {
+    const before = entries.slice(0, start)
+    const selected = entries.slice(start, end + 1)
+    const oldBefore = before.filter((entry) => entry.operation !== '+').length
+    const newBefore = before.filter((entry) => entry.operation !== '-').length
+    const oldLines = selected.filter((entry) => entry.operation !== '+').length
+    const newLines = selected.filter((entry) => entry.operation !== '-').length
+    const oldEnd = oldBefore + oldLines
+    const newEnd = newBefore + newLines
+
+    return {
+      oldStart: oldLines === 0 ? oldBefore : oldBefore + 1,
+      newStart: newLines === 0 ? newBefore : newBefore + 1,
+      oldLines,
+      newLines,
+      lines: selected.map((entry) => `${entry.operation}${entry.text}`),
+      oldNoNewlineAtEnd:
+        oldNoNewlineAtEnd && oldLines > 0 && oldEnd === totalOldLines
+          ? true
+          : undefined,
+      newNoNewlineAtEnd:
+        newNoNewlineAtEnd && newLines > 0 && newEnd === totalNewLines
+          ? true
+          : undefined,
+    }
+  })
+}
+
+function splitDiffLines(value: string): string[] {
+  if (value === '') return []
+  const lines = value.split('\n')
+  if (lines[lines.length - 1] === '') lines.pop()
+  return lines
+}
+
+function hasUnterminatedFinalLine(value: string): boolean {
+  return value.length > 0 && !/(?:\r\n|\r|\n)$/.test(value)
+}
+
+function findLastHunkLine(lines: string[], side: 'old' | 'new'): number {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const operation = lines[i]![0]
+    if (side === 'old' ? operation !== '+' : operation !== '-') return i
+  }
+  return -1
 }

@@ -6,9 +6,15 @@
 
 import { myersDiff } from '../core/myers.js'
 import { patienceDiff } from '../core/patience.js'
-import { normalizeText } from '../core/common.js'
+import { histogramDiff } from '../core/histogram.js'
+import { lcsDiff } from '../core/lcs.js'
 import type { DiffResult, DiffOptions } from '../types.js'
 import { tokenizeLines } from './tokenize.js'
+import {
+  assertSynchronousDiff,
+  createTextEquality,
+  normalizeForComparison,
+} from './options.js'
 
 /**
  * Diff two texts line by line
@@ -36,6 +42,8 @@ export function diffLines(
   newText: string,
   options?: DiffOptions
 ): DiffResult {
+  assertSynchronousDiff(options)
+
   // Normalize line endings if requested (\r\n and \r → \n)
   let oldProcessed = oldText
   let newProcessed = newText
@@ -49,34 +57,27 @@ export function diffLines(
   const newLines = tokenizeLines(newProcessed)
 
   // Create equality function based on options
-  const equals = (a: string, b: string): boolean => {
-    let aCompare = a
-    let bCompare = b
-
-    if (options?.ignoreWhitespace) {
-      aCompare = normalizeText(a, true, false)
-      bCompare = normalizeText(b, true, false)
-    }
-
-    if (options?.ignoreCase) {
-      aCompare = normalizeText(aCompare, false, true)
-      bCompare = normalizeText(bCompare, false, true)
-    }
-
-    return aCompare === bCompare
-  }
+  const equals = createTextEquality(options)
 
   // Dispatch to selected algorithm
   const algorithm = options?.algorithm ?? 'myers'
   if (algorithm === 'patience') {
-    return patienceDiff(oldLines, newLines, equals)
+    return patienceDiff(oldLines, newLines, equals, {
+      timeout: options?.timeout,
+    })
   }
   if (algorithm === 'histogram') {
-    throw new Error(
-      'Histogram diff algorithm is not yet implemented. Use "myers" or "patience" instead.'
-    )
+    return histogramDiff(oldLines, newLines, equals, {
+      timeout: options?.timeout,
+      key: (line) => normalizeForComparison(line, options),
+    })
   }
-  return myersDiff(oldLines, newLines, equals)
+  if (algorithm === 'lcs') {
+    return lcsDiff(oldLines, newLines, equals, {
+      timeout: options?.timeout,
+    })
+  }
+  return myersDiff(oldLines, newLines, equals, { timeout: options?.timeout })
 }
 
 /**
@@ -106,7 +107,7 @@ export function diffLinesPatiently(
 /**
  * Diff two texts line by line using Histogram algorithm
  *
- * @throws Error — histogram is not yet implemented
+ * Selects the histogram algorithm as a convenience shorthand.
  */
 export function diffLinesHistogram(
   oldText: string,

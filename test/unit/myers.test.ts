@@ -3,7 +3,11 @@
  */
 
 import { describe, it, expect } from 'vitest'
-import { myersDiff, myersDiffString } from '../../src/core/myers.js'
+import {
+  DiffTimeoutError,
+  myersDiff,
+  myersDiffString,
+} from '../../src/core/myers.js'
 
 describe('myersDiff', () => {
   describe('Edge cases', () => {
@@ -42,6 +46,18 @@ describe('myersDiff', () => {
           count: 3,
         },
       ])
+    })
+
+    it('should enforce a zero-millisecond computation timeout', () => {
+      expect(() =>
+        myersDiff(['a'], ['b'], undefined, { timeout: 0 })
+      ).toThrow(DiffTimeoutError)
+    })
+
+    it('should reject invalid timeout values', () => {
+      expect(() =>
+        myersDiff(['a'], ['b'], undefined, { timeout: -1 })
+      ).toThrow('Diff timeout must be a non-negative number or Infinity')
     })
   })
 
@@ -215,4 +231,61 @@ describe('myersDiffString', () => {
     // Check that some parts are kept (like common characters)
     expect(result.some(c => !c.added && !c.removed)).toBe(true)
   })
+
+  it('should preserve reconstruction and minimality across randomized inputs', () => {
+    let seed = 123456789
+    const random = (): number => {
+      seed = (seed * 1664525 + 1013904223) >>> 0
+      return seed / 0x100000000
+    }
+    const alphabet = ['a', 'b', 'c']
+
+    for (let iteration = 0; iteration < 1000; iteration++) {
+      const oldValue = Array.from(
+        { length: Math.floor(random() * 9) },
+        () => alphabet[Math.floor(random() * alphabet.length)]!
+      ).join('')
+      const newValue = Array.from(
+        { length: Math.floor(random() * 9) },
+        () => alphabet[Math.floor(random() * alphabet.length)]!
+      ).join('')
+      const changes = myersDiffString(oldValue, newValue)
+      const reconstructedOld = changes
+        .filter((change) => !change.added)
+        .map((change) => change.value)
+        .join('')
+      const reconstructedNew = changes
+        .filter((change) => !change.removed)
+        .map((change) => change.value)
+        .join('')
+      const editCount = changes
+        .filter((change) => change.added || change.removed)
+        .reduce((total, change) => total + (change.count ?? 0), 0)
+
+      expect(reconstructedOld).toBe(oldValue)
+      expect(reconstructedNew).toBe(newValue)
+      expect(editCount).toBe(minimumInsertDeleteDistance(oldValue, newValue))
+    }
+  })
 })
+
+function minimumInsertDeleteDistance(oldValue: string, newValue: string): number {
+  const previous = new Array<number>(newValue.length + 1).fill(0)
+  const current = new Array<number>(newValue.length + 1).fill(0)
+
+  for (let oldIndex = 1; oldIndex <= oldValue.length; oldIndex++) {
+    for (let newIndex = 1; newIndex <= newValue.length; newIndex++) {
+      current[newIndex] =
+        oldValue[oldIndex - 1] === newValue[newIndex - 1]
+          ? previous[newIndex - 1]! + 1
+          : Math.max(previous[newIndex]!, current[newIndex - 1]!)
+    }
+    for (let index = 0; index <= newValue.length; index++) {
+      previous[index] = current[index]!
+      current[index] = 0
+    }
+  }
+
+  const lcsLength = previous[newValue.length]!
+  return oldValue.length + newValue.length - 2 * lcsLength
+}

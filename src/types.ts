@@ -38,11 +38,6 @@ export type StructuredDiffChange =
  */
 export interface DiffOptions {
   /**
-   * Number of context lines to include (default: 3)
-   */
-  context?: number
-
-  /**
    * Ignore whitespace differences (default: false)
    */
   ignoreWhitespace?: boolean
@@ -68,7 +63,8 @@ export interface DiffOptions {
   timeout?: number
 
   /**
-   * Use web worker for large diffs (browser only, default: false)
+   * Reserved for a future asynchronous API. Synchronous diff functions throw
+   * when this is true rather than silently running on the calling thread.
    */
   useWorker?: boolean
 
@@ -129,6 +125,8 @@ export interface ParsedPatch {
   newHeader?: string
   /** Array of hunks */
   hunks: Hunk[]
+  /** Whether formatted patch text should end with a newline (default: true) */
+  newlineAtEnd?: boolean
 }
 
 /**
@@ -145,6 +143,10 @@ export interface Hunk {
   newLines: number
   /** Lines in this hunk (with +/- prefixes) */
   lines: string[]
+  /** The old file's final line has no terminating newline */
+  oldNoNewlineAtEnd?: boolean
+  /** The new file's final line has no terminating newline */
+  newNoNewlineAtEnd?: boolean
 }
 
 /**

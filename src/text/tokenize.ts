@@ -4,6 +4,16 @@
  * Functions for splitting text into lines, words, characters, and sentences
  */
 
+const graphemeSegmenter =
+  typeof Intl !== 'undefined' && Intl.Segmenter
+    ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+    : undefined
+const asciiTextPattern = /^[\x00-\x7F]*$/
+
+export function isAsciiText(text: string): boolean {
+  return asciiTextPattern.test(text)
+}
+
 /**
  * Tokenize text into lines
  *
@@ -88,17 +98,21 @@ export function tokenizeWords(text: string): string[] {
  * // => ['a', 'b', 'c']
  *
  * tokenizeChars('👍🏻')
- * // => ['👍', '🏻'] (skin tone modifier is separate)
+ * // => ['👍🏻'] when Intl.Segmenter is available
  * ```
  */
 export function tokenizeChars(text: string): string[] {
   if (!text) return []
 
+  // ASCII code units are already complete grapheme clusters. Avoiding
+  // Intl.Segmenter here is substantially faster for the common source-code
+  // and English-text case without changing Unicode behavior.
+  if (isAsciiText(text)) return text.split('')
+
   // Use Intl.Segmenter for proper grapheme cluster splitting (Node 16+)
   // This correctly handles emoji with skin tones, ZWJ sequences, combining accents
-  if (typeof Intl !== 'undefined' && Intl.Segmenter) {
-    const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
-    return Array.from(segmenter.segment(text), (s) => s.segment)
+  if (graphemeSegmenter) {
+    return Array.from(graphemeSegmenter.segment(text), (s) => s.segment)
   }
 
   // Fallback: spread operator handles surrogate pairs but not grapheme clusters

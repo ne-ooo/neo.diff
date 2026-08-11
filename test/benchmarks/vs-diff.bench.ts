@@ -1,11 +1,17 @@
 /**
- * Performance benchmarks vs 'diff' package (88KB, 20M downloads/week)
+ * Comparative performance benchmarks against the `diff` package.
  *
  * This benchmark compares our implementation against the popular diff package.
  */
 
 import { bench, describe } from 'vitest'
-import { diffLines as ourDiffLines, diffWords as ourDiffWords } from '../../src/index.js'
+import {
+  diffChars as ourDiffChars,
+  diffLines as ourDiffLines,
+  diffWords as ourDiffWords,
+} from '../../src/index.js'
+import { diffLines as jsDiffLines, diffWords as jsDiffWords } from 'diff'
+import fastDiff from 'fast-diff'
 
 // Test data sets
 const smallText = 'line 1\nline 2\nline 3'
@@ -26,17 +32,29 @@ describe('Line Diff Performance', () => {
     bench('@lpm.dev/neo.diff', () => {
       ourDiffLines(smallText, smallTextModified)
     })
+
+    bench('diff', () => {
+      jsDiffLines(smallText, smallTextModified)
+    })
   })
 
   describe('Medium text (100 lines)', () => {
     bench('@lpm.dev/neo.diff', () => {
       ourDiffLines(mediumText, mediumTextModified)
     })
+
+    bench('diff', () => {
+      jsDiffLines(mediumText, mediumTextModified)
+    })
   })
 
   describe('Large text (1000 lines)', () => {
     bench('@lpm.dev/neo.diff', () => {
       ourDiffLines(largeText, largeTextModified)
+    })
+
+    bench('diff', () => {
+      jsDiffLines(largeText, largeTextModified)
     })
   })
 })
@@ -54,11 +72,46 @@ describe('Word Diff Performance', () => {
     bench('@lpm.dev/neo.diff', () => {
       ourDiffWords(smallWords, smallWordsModified)
     })
+
+    bench('diff', () => {
+      jsDiffWords(smallWords, smallWordsModified)
+    })
   })
 
   describe('Medium text (100 words)', () => {
     bench('@lpm.dev/neo.diff', () => {
       ourDiffWords(mediumWords, mediumWordsModified)
+    })
+
+    bench('diff', () => {
+      jsDiffWords(mediumWords, mediumWordsModified)
+    })
+  })
+})
+
+describe('Character Diff Performance', () => {
+  const smallChars = 'The quick brown fox'
+  const smallCharsModified = 'The quick red fox'
+  const mediumChars = Array.from({ length: 20 }, (_, index) => `token-${index}`).join('|')
+  const mediumCharsModified = mediumChars.replace('token-10', 'changed-10')
+
+  describe('Small text (19 characters)', () => {
+    bench('@lpm.dev/neo.diff', () => {
+      ourDiffChars(smallChars, smallCharsModified)
+    })
+
+    bench('fast-diff', () => {
+      fastDiff(smallChars, smallCharsModified)
+    })
+  })
+
+  describe('Medium text', () => {
+    bench('@lpm.dev/neo.diff', () => {
+      ourDiffChars(mediumChars, mediumCharsModified)
+    })
+
+    bench('fast-diff', () => {
+      fastDiff(mediumChars, mediumCharsModified)
     })
   })
 })
@@ -92,6 +145,10 @@ export default calculateTotal`
     ourDiffLines(codeOld, codeNew)
   })
 
+  bench('diff - code diff', () => {
+    jsDiffLines(codeOld, codeNew)
+  })
+
   // Simulate config file diff
   const configOld = `{
   "name": "my-app",
@@ -114,5 +171,9 @@ export default calculateTotal`
 
   bench('@lpm.dev/neo.diff - config diff', () => {
     ourDiffLines(configOld, configNew)
+  })
+
+  bench('diff - config diff', () => {
+    jsDiffLines(configOld, configNew)
   })
 })

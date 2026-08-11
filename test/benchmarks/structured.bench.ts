@@ -6,6 +6,7 @@
 
 import { bench, describe } from 'vitest'
 import { diffJson, diffArrays, diffObjects } from '../../src/index.js'
+import microdiff from 'microdiff'
 
 describe('JSON Diff Performance', () => {
   const smallObj = { name: 'John', age: 30, city: 'NYC' }
@@ -97,16 +98,28 @@ describe('Object Diff Performance (microdiff-style)', () => {
     },
   }
 
-  bench('Small object (3 keys)', () => {
+  bench('neo.diff - Small object (3 keys)', () => {
     diffObjects(smallObj, smallObjModified)
   })
 
-  bench('Nested object (2 levels)', () => {
+  bench('microdiff - Small object (3 keys)', () => {
+    microdiff(smallObj, smallObjModified)
+  })
+
+  bench('neo.diff - Nested object (2 levels)', () => {
     diffObjects(nestedObj, nestedObjModified)
   })
 
-  bench('Deeply nested object (5 levels)', () => {
+  bench('microdiff - Nested object (2 levels)', () => {
+    microdiff(nestedObj, nestedObjModified)
+  })
+
+  bench('neo.diff - Deeply nested object (5 levels)', () => {
     diffObjects(deeplyNested, deeplyNestedModified)
+  })
+
+  bench('microdiff - Deeply nested object (5 levels)', () => {
+    microdiff(deeplyNested, deeplyNestedModified)
   })
 })
 
@@ -136,8 +149,12 @@ describe('Real-world scenarios', () => {
     },
   }
 
-  bench('API response diff', () => {
+  bench('neo.diff - API response diff', () => {
     diffObjects(apiResponse, apiResponseModified)
+  })
+
+  bench('microdiff - API response diff', () => {
+    microdiff(apiResponse, apiResponseModified)
   })
 
   // Simulate config object diff
@@ -153,7 +170,11 @@ describe('Real-world scenarios', () => {
     features: { auth: true, analytics: true, cache: true },
   }
 
-  bench('Config object diff', () => {
+  bench('neo.diff - Config object diff', () => {
     diffObjects(config, configModified)
+  })
+
+  bench('microdiff - Config object diff', () => {
+    microdiff(config, configModified)
   })
 })

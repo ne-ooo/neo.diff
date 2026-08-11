@@ -6,9 +6,15 @@
 
 import { myersDiff } from '../core/myers.js'
 import { patienceDiff } from '../core/patience.js'
-import { normalizeText } from '../core/common.js'
+import { histogramDiff } from '../core/histogram.js'
+import { lcsDiff } from '../core/lcs.js'
 import type { DiffResult, DiffOptions } from '../types.js'
 import { tokenizeSentences } from './tokenize.js'
+import {
+  assertSynchronousDiff,
+  createTextEquality,
+  normalizeForComparison,
+} from './options.js'
 
 /**
  * Diff two texts sentence by sentence
@@ -39,37 +45,34 @@ export function diffSentences(
   newText: string,
   options?: DiffOptions
 ): DiffResult {
+  assertSynchronousDiff(options)
+
   // Tokenize into sentences
   const oldSentences = tokenizeSentences(oldText)
   const newSentences = tokenizeSentences(newText)
 
   // Create equality function based on options
-  const equals = (a: string, b: string): boolean => {
-    let aCompare = a
-    let bCompare = b
-
-    if (options?.ignoreWhitespace) {
-      aCompare = normalizeText(a, true, false)
-      bCompare = normalizeText(b, true, false)
-    }
-
-    if (options?.ignoreCase) {
-      aCompare = normalizeText(aCompare, false, true)
-      bCompare = normalizeText(bCompare, false, true)
-    }
-
-    return aCompare === bCompare
-  }
+  const equals = createTextEquality(options)
 
   // Dispatch to selected algorithm
   const algorithm = options?.algorithm ?? 'myers'
   if (algorithm === 'patience') {
-    return patienceDiff(oldSentences, newSentences, equals)
+    return patienceDiff(oldSentences, newSentences, equals, {
+      timeout: options?.timeout,
+    })
   }
   if (algorithm === 'histogram') {
-    throw new Error(
-      'Histogram diff algorithm is not yet implemented. Use "myers" or "patience" instead.'
-    )
+    return histogramDiff(oldSentences, newSentences, equals, {
+      timeout: options?.timeout,
+      key: (sentence) => normalizeForComparison(sentence, options),
+    })
   }
-  return myersDiff(oldSentences, newSentences, equals)
+  if (algorithm === 'lcs') {
+    return lcsDiff(oldSentences, newSentences, equals, {
+      timeout: options?.timeout,
+    })
+  }
+  return myersDiff(oldSentences, newSentences, equals, {
+    timeout: options?.timeout,
+  })
 }

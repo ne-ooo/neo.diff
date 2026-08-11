@@ -1,7 +1,7 @@
 /**
  * @lpm.dev/neo.diff - Modern, tree-shakeable diff library
  *
- * 70% smaller than diff package, multiple algorithms, TypeScript-native
+ * Multiple algorithms, structured diffs, unified patches, and TypeScript types
  *
  * @example
  * ```typescript
@@ -17,8 +17,12 @@
  */
 
 // Core algorithm exports
-export { myersDiff, myersDiffString } from './core/myers.js'
+export { myersDiff, myersDiffString, DiffTimeoutError } from './core/myers.js'
+export type { MyersDiffOptions } from './core/myers.js'
 export { patienceDiff, patienceDiffString } from './core/patience.js'
+export { histogramDiff } from './core/histogram.js'
+export type { HistogramDiffOptions } from './core/histogram.js'
+export { lcsDiff, lcsDiffString } from './core/lcs.js'
 
 // Text diffing functions
 export {
