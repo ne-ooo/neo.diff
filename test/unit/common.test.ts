@@ -236,12 +236,7 @@ describe('buildChangesFromMatches', () => {
       { oldIndex: 2, newIndex: 2 },
     ]
     const result = buildChangesFromMatches(seq, seq, matches)
-    // Each match produces one unchanged change
-    expect(result.length).toBe(3)
-    result.forEach((c) => {
-      expect(c.added).toBeUndefined()
-      expect(c.removed).toBeUndefined()
-    })
+    expect(result).toEqual([{ value: 'abc', count: 3 }])
   })
 
   it('builds a deletion change for old elements before first match', () => {

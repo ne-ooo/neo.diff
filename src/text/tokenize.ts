@@ -32,30 +32,28 @@ export function tokenizeLines(text: string): string[] {
   if (!text) return []
 
   const lines: string[] = []
-  let current = ''
+  let lineStart = 0
 
   for (let i = 0; i < text.length; i++) {
     const char = text[i]!
-    current += char
 
     // Check for line ending
     if (char === '\n') {
-      lines.push(current)
-      current = ''
+      lines.push(text.slice(lineStart, i + 1))
+      lineStart = i + 1
     } else if (char === '\r') {
       // Handle \r\n (Windows) or just \r (old Mac)
       if (text[i + 1] === '\n') {
-        current += '\n'
         i++ // Skip the \n
       }
-      lines.push(current)
-      current = ''
+      lines.push(text.slice(lineStart, i + 1))
+      lineStart = i + 1
     }
   }
 
   // Don't forget the last line (if no trailing newline)
-  if (current) {
-    lines.push(current)
+  if (lineStart < text.length) {
+    lines.push(text.slice(lineStart))
   }
 
   return lines
@@ -139,26 +137,25 @@ export function tokenizeSentences(text: string): string[] {
   // Split on sentence boundaries (. ! ?) followed by space or end
   // Keep the punctuation with the sentence
   const sentences: string[] = []
-  let current = ''
+  let sentenceStart = 0
 
   for (let i = 0; i < text.length; i++) {
     const char = text[i]!
-    current += char
 
     // Check if this is a sentence ending
     if (char === '.' || char === '!' || char === '?') {
       // Look ahead: if followed by space or end, this is a sentence boundary
       const next = text[i + 1]
       if (!next || next === ' ' || next === '\n') {
-        sentences.push(current)
-        current = ''
+        sentences.push(text.slice(sentenceStart, i + 1))
+        sentenceStart = i + 1
       }
     }
   }
 
   // Don't forget remaining text
-  if (current) {
-    sentences.push(current)
+  if (sentenceStart < text.length) {
+    sentences.push(text.slice(sentenceStart))
   }
 
   return sentences.length > 0 ? sentences : [text]
@@ -173,7 +170,7 @@ export function tokenizeSentences(text: string): string[] {
  * @returns Line without newline
  */
 export function stripNewline(line: string): string {
-  return line.replace(/\r?\n$/, '')
+  return line.replace(/(?:\r\n|\r|\n)$/, '')
 }
 
 /**

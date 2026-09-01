@@ -6,6 +6,9 @@
 
 import type { EqualityFn, DiffChange } from '../types.js'
 
+const MAX_LCS_MATRIX_CELLS = 1_000_000
+const MAX_EDIT_DISTANCE_CELLS = 10_000_000
+
 /**
  * Longest Common Subsequence (LCS) using dynamic programming
  *
@@ -24,6 +27,13 @@ export function computeLCS<T>(
 ): number[][] {
   const n = oldSeq.length
   const m = newSeq.length
+  const cells = (n + 1) * (m + 1)
+
+  if (!Number.isSafeInteger(cells) || cells > MAX_LCS_MATRIX_CELLS) {
+    throw new RangeError(
+      `LCS matrix exceeds safety limit of ${MAX_LCS_MATRIX_CELLS.toLocaleString()} cells`
+    )
+  }
 
   // Create DP table
   const dp: number[][] = Array.from({ length: n + 1 }, () =>
@@ -65,7 +75,7 @@ export function backtrackLCS<T>(
 
   while (i > 0 && j > 0) {
     if (equals(oldSeq[i - 1]!, newSeq[j - 1]!)) {
-      matches.unshift({ oldIndex: i - 1, newIndex: j - 1 })
+      matches.push({ oldIndex: i - 1, newIndex: j - 1 })
       i--
       j--
     } else if (dp[i - 1]![j]! > dp[i]![j - 1]!) {
@@ -75,7 +85,7 @@ export function backtrackLCS<T>(
     }
   }
 
-  return matches
+  return matches.reverse()
 }
 
 /**
@@ -93,36 +103,49 @@ export function buildChangesFromMatches<T>(
   newSeq: T[],
   matches: Array<{ oldIndex: number; newIndex: number }>
 ): DiffChange[] {
-  const changes: DiffChange[] = []
+  interface ChangeRun {
+    added?: boolean
+    removed?: boolean
+    values: string[]
+    count: number
+  }
+
+  const runs: ChangeRun[] = []
   let oldPos = 0
   let newPos = 0
+
+  const appendRun = (
+    type: 'keep' | 'insert' | 'delete',
+    value: string,
+    count: number
+  ): void => {
+    if (count === 0) return
+    const added = type === 'insert' ? true : undefined
+    const removed = type === 'delete' ? true : undefined
+    const previous = runs[runs.length - 1]
+    if (previous && previous.added === added && previous.removed === removed) {
+      previous.values.push(value)
+      previous.count += count
+    } else {
+      runs.push({ added, removed, values: [value], count })
+    }
+  }
 
   for (const match of matches) {
     // Add deletions before this match
     if (oldPos < match.oldIndex) {
       const deleted = oldSeq.slice(oldPos, match.oldIndex)
-      changes.push({
-        value: deleted.join(''),
-        removed: true,
-        count: deleted.length,
-      })
+      appendRun('delete', deleted.map(String).join(''), deleted.length)
     }
 
     // Add insertions before this match
     if (newPos < match.newIndex) {
       const inserted = newSeq.slice(newPos, match.newIndex)
-      changes.push({
-        value: inserted.join(''),
-        added: true,
-        count: inserted.length,
-      })
+      appendRun('insert', inserted.map(String).join(''), inserted.length)
     }
 
     // Add the match (unchanged)
-    changes.push({
-      value: String(oldSeq[match.oldIndex]),
-      count: 1,
-    })
+    appendRun('keep', String(oldSeq[match.oldIndex]), 1)
 
     oldPos = match.oldIndex + 1
     newPos = match.newIndex + 1
@@ -131,24 +154,21 @@ export function buildChangesFromMatches<T>(
   // Add remaining deletions
   if (oldPos < oldSeq.length) {
     const deleted = oldSeq.slice(oldPos)
-    changes.push({
-      value: deleted.join(''),
-      removed: true,
-      count: deleted.length,
-    })
+    appendRun('delete', deleted.map(String).join(''), deleted.length)
   }
 
   // Add remaining insertions
   if (newPos < newSeq.length) {
     const inserted = newSeq.slice(newPos)
-    changes.push({
-      value: inserted.join(''),
-      added: true,
-      count: inserted.length,
-    })
+    appendRun('insert', inserted.map(String).join(''), inserted.length)
   }
 
-  return changes
+  return runs.map(({ added, removed, values, count }) => ({
+    value: values.join(''),
+    added,
+    removed,
+    count,
+  }))
 }
 
 /**
@@ -205,36 +225,77 @@ export function mergeConsecutiveChanges(changes: DiffChange[]): DiffChange[] {
  * @returns Edit distance
  */
 export function editDistance(oldStr: string, newStr: string): number {
-  const m = oldStr.length
-  const n = newStr.length
+  if (oldStr === newStr) return 0
 
-  // Create DP table
-  const dp: number[][] = Array.from({ length: m + 1 }, () =>
-    Array(n + 1).fill(0)
-  )
-
-  // Initialize base cases
-  for (let i = 0; i <= m; i++) dp[i]![0] = i
-  for (let j = 0; j <= n; j++) dp[0]![j] = j
-
-  // Fill DP table
-  for (let i = 1; i <= m; i++) {
-    for (let j = 1; j <= n; j++) {
-      if (oldStr[i - 1] === newStr[j - 1]) {
-        dp[i]![j] = dp[i - 1]![j - 1]!
-      } else {
-        dp[i]![j] =
-          1 +
-          Math.min(
-            dp[i - 1]![j]!, // deletion
-            dp[i]![j - 1]!, // insertion
-            dp[i - 1]![j - 1]! // substitution
-          )
-      }
-    }
+  let oldStart = 0
+  let newStart = 0
+  const sharedLength = Math.min(oldStr.length, newStr.length)
+  while (
+    oldStart < sharedLength &&
+    oldStr.charCodeAt(oldStart) === newStr.charCodeAt(newStart)
+  ) {
+    oldStart++
+    newStart++
   }
 
-  return dp[m]![n]!
+  let oldEnd = oldStr.length
+  let newEnd = newStr.length
+  while (
+    oldEnd > oldStart &&
+    newEnd > newStart &&
+    oldStr.charCodeAt(oldEnd - 1) === newStr.charCodeAt(newEnd - 1)
+  ) {
+    oldEnd--
+    newEnd--
+  }
+
+  const oldLength = oldEnd - oldStart
+  const newLength = newEnd - newStart
+  if (oldLength === 0) return newLength
+  if (newLength === 0) return oldLength
+
+  const cells = oldLength * newLength
+  if (!Number.isSafeInteger(cells) || cells > MAX_EDIT_DISTANCE_CELLS) {
+    throw new RangeError(
+      `Edit-distance matrix exceeds safety limit of ${MAX_EDIT_DISTANCE_CELLS.toLocaleString()} cells`
+    )
+  }
+
+  // Only the previous row is needed. Put the shorter input on the columns to
+  // keep memory proportional to the smaller changed region.
+  const rows = oldLength >= newLength ? oldStr : newStr
+  const columns = oldLength >= newLength ? newStr : oldStr
+  const rowStart = oldLength >= newLength ? oldStart : newStart
+  const columnStart = oldLength >= newLength ? newStart : oldStart
+  const rowLength = Math.max(oldLength, newLength)
+  const columnLength = Math.min(oldLength, newLength)
+  let previous = new Uint32Array(columnLength + 1)
+  let current = new Uint32Array(columnLength + 1)
+
+  for (let column = 0; column <= columnLength; column++) {
+    previous[column] = column
+  }
+
+  for (let row = 1; row <= rowLength; row++) {
+    current[0] = row
+    const rowCode = rows.charCodeAt(rowStart + row - 1)
+
+    for (let column = 1; column <= columnLength; column++) {
+      const substitutionCost =
+        rowCode === columns.charCodeAt(columnStart + column - 1) ? 0 : 1
+      current[column] = Math.min(
+        previous[column]! + 1,
+        current[column - 1]! + 1,
+        previous[column - 1]! + substitutionCost
+      )
+    }
+
+    const swap = previous
+    previous = current
+    current = swap
+  }
+
+  return previous[columnLength]!
 }
 
 /**

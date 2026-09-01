@@ -90,29 +90,13 @@ export function applyPatch(
   }
 
   const sourceText = splitSourceText(source)
-  let result: string[] = [...sourceText.lines]
-  const rejected: string[] = []
-  const appliedHunkValues: Hunk[] = []
-  let appliedHunks = 0
   const totalHunks = parsedPatch.hunks.length
-
-  // Apply hunks in reverse order (to preserve line numbers)
-  const hunks = [...parsedPatch.hunks].reverse()
-
-  for (let i = 0; i < hunks.length; i++) {
-    const hunk = hunks[i]!
-    const hunkIndex = totalHunks - i // Original order index (1-based)
-    const applied = applyHunk(result, hunk, maxOffset, maxContextMismatch)
-    if (!applied) {
-      rejected.push(
-        `Hunk ${hunkIndex} (line ${hunk.oldStart}): could not find matching position`
-      )
-    } else {
-      result = applied
-      appliedHunkValues.push(hunk)
-      appliedHunks++
-    }
-  }
+  const { result, rejected, appliedHunkValues, appliedHunks } = applyHunks(
+    sourceText.lines,
+    parsedPatch.hunks,
+    maxOffset,
+    maxContextMismatch
+  )
 
   const trailingNewline = resolveTrailingNewline(
     sourceText.trailingNewline,
@@ -140,51 +124,77 @@ export function applyPatch(
 }
 
 /**
- * Apply a single hunk to source lines
+ * Apply all hunks in one forward pass over the original source.
  */
-function applyHunk(
+function applyHunks(
   sourceLines: string[],
-  hunk: Hunk,
+  hunks: Hunk[],
   maxOffset: number,
   maxContextMismatch: number
-): string[] | null {
-  const position = findHunkPosition(sourceLines, hunk, maxOffset, maxContextMismatch)
-
-  if (position === null) {
-    return null
-  }
-
+): {
+  result: string[]
+  rejected: string[]
+  appliedHunkValues: AppliedHunk[]
+  appliedHunks: number
+} {
   const result: string[] = []
-  let sourceIndex = 0
+  const rejected: string[] = []
+  const appliedHunkValues: AppliedHunk[] = []
+  let sourceCursor = 0
 
-  while (sourceIndex < position) {
-    result.push(sourceLines[sourceIndex]!)
-    sourceIndex++
-  }
+  for (let index = 0; index < hunks.length; index++) {
+    const hunk = hunks[index]!
+    const position = findHunkPosition(
+      sourceLines,
+      hunk,
+      maxOffset,
+      maxContextMismatch,
+      sourceCursor
+    )
 
-  for (const line of hunk.lines) {
-    const operation = line[0]
-    const content = line.slice(1)
-
-    if (operation === ' ') {
-      result.push(sourceLines[sourceIndex]!)
-      sourceIndex++
-    } else if (operation === '-') {
-      if (sourceLines[sourceIndex] !== content) {
-        return null
-      }
-      sourceIndex++
-    } else if (operation === '+') {
-      result.push(content)
+    if (position === null) {
+      rejected.push(
+        `Hunk ${index + 1} (line ${hunk.oldStart}): could not find matching position`
+      )
+      continue
     }
+
+    while (sourceCursor < position) {
+      result.push(sourceLines[sourceCursor]!)
+      sourceCursor++
+    }
+
+    let hunkSourceIndex = position
+    for (const line of hunk.lines) {
+      const operation = line[0]
+      if (operation === ' ') {
+        result.push(sourceLines[hunkSourceIndex]!)
+        hunkSourceIndex++
+      } else if (operation === '-') {
+        hunkSourceIndex++
+      } else if (operation === '+') {
+        result.push(line.slice(1))
+      }
+    }
+
+    sourceCursor = position + hunk.oldLines
+    appliedHunkValues.push({
+      hunk,
+      touchesEnd: sourceCursor === sourceLines.length,
+    })
   }
 
-  while (sourceIndex < sourceLines.length) {
-    result.push(sourceLines[sourceIndex]!)
-    sourceIndex++
+  while (sourceCursor < sourceLines.length) {
+    result.push(sourceLines[sourceCursor]!)
+    sourceCursor++
   }
 
-  return result
+  return {
+    result,
+    rejected,
+    appliedHunkValues,
+    appliedHunks: appliedHunkValues.length,
+  }
 }
 
 /**
@@ -194,20 +204,60 @@ function findHunkPosition(
   sourceLines: string[],
   hunk: Hunk,
   maxOffset: number,
-  maxContextMismatch: number
+  maxContextMismatch: number,
+  minimumPosition: number = 0
 ): number | null {
   const targetLine = hunkPosition(hunk.oldStart, hunk.oldLines)
 
-  if (matchesAtPosition(sourceLines, hunk, targetLine, maxContextMismatch)) {
+  if (
+    targetLine >= minimumPosition &&
+    matchesAtPosition(sourceLines, hunk, targetLine, maxContextMismatch)
+  ) {
     return targetLine
   }
 
   if (maxOffset > 0) {
-    for (let offset = 1; offset <= maxOffset; offset++) {
-      if (matchesAtPosition(sourceLines, hunk, targetLine - offset, maxContextMismatch)) {
+    const maximumPosition = sourceLines.length - hunk.oldLines
+    if (maximumPosition < minimumPosition) return null
+    const firstUsefulOffset = Math.max(
+      1,
+      targetLine > maximumPosition
+        ? targetLine - maximumPosition
+        : targetLine < minimumPosition
+          ? minimumPosition - targetLine
+          : 1
+    )
+    const lastUsefulOffset = Math.min(
+      maxOffset,
+      Math.max(
+        Math.abs(targetLine - minimumPosition),
+        Math.abs(maximumPosition - targetLine)
+      )
+    )
+
+    for (let offset = firstUsefulOffset; offset <= lastUsefulOffset; offset++) {
+      if (
+        targetLine - offset >= minimumPosition &&
+        targetLine - offset <= maximumPosition &&
+        matchesAtPosition(
+          sourceLines,
+          hunk,
+          targetLine - offset,
+          maxContextMismatch
+        )
+      ) {
         return targetLine - offset
       }
-      if (matchesAtPosition(sourceLines, hunk, targetLine + offset, maxContextMismatch)) {
+      if (
+        targetLine + offset >= minimumPosition &&
+        targetLine + offset <= maximumPosition &&
+        matchesAtPosition(
+          sourceLines,
+          hunk,
+          targetLine + offset,
+          maxContextMismatch
+        )
+      ) {
         return targetLine + offset
       }
     }
@@ -324,13 +374,12 @@ function joinSourceText(
 function resolveTrailingNewline(
   original: boolean,
   resultLength: number,
-  appliedHunks: Hunk[]
+  appliedHunks: AppliedHunk[]
 ): boolean {
   let trailingNewline = original
 
-  for (const hunk of appliedHunks) {
-    const newEnd = hunkPosition(hunk.newStart, hunk.newLines) + hunk.newLines
-    if (newEnd === resultLength) {
+  for (const { hunk, touchesEnd } of appliedHunks) {
+    if (touchesEnd) {
       if (hunk.newNoNewlineAtEnd) {
         trailingNewline = false
       } else {
@@ -340,6 +389,11 @@ function resolveTrailingNewline(
   }
 
   return trailingNewline
+}
+
+interface AppliedHunk {
+  hunk: Hunk
+  touchesEnd: boolean
 }
 
 function hunkPosition(start: number, lines: number): number {

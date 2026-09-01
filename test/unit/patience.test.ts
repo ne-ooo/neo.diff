@@ -14,10 +14,7 @@ describe('patienceDiff', () => {
 
   it('should diff identical sequences', () => {
     const result = patienceDiff(['a', 'b', 'c'], ['a', 'b', 'c'])
-    expect(result).toHaveLength(3)
-    expect(result[0]).toEqual({ value: 'a', count: 1 })
-    expect(result[1]).toEqual({ value: 'b', count: 1 })
-    expect(result[2]).toEqual({ value: 'c', count: 1 })
+    expect(result).toEqual([{ value: 'abc', count: 3 }])
   })
 
   it('should diff empty sequences', () => {
@@ -83,10 +80,7 @@ describe('patienceDiff', () => {
     const equals = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
     const result = patienceDiff(old, newSeq, equals)
 
-    expect(result).toHaveLength(3)
-    expect(result[0]!.value).toBe('A')
-    expect(result[1]!.value).toBe('B')
-    expect(result[2]!.value).toBe('C')
+    expect(result).toEqual([{ value: 'ABC', count: 3 }])
   })
 
   it('should preserve strict equality semantics for NaN', () => {
@@ -104,8 +98,7 @@ describe('patienceDiff', () => {
       timeout: 1000,
     })
 
-    expect(result).toHaveLength(sequence.length)
-    expect(result.every((change) => !change.added && !change.removed)).toBe(true)
+    expect(result).toEqual([{ value: sequence.join(''), count: sequence.length }])
   })
 
   it('should produce readable diffs for code', () => {
@@ -126,8 +119,7 @@ describe('patienceDiff', () => {
     const result = patienceDiff(old, newSeq)
 
     expect(result.some((c) => c.added)).toBe(true)
-    expect(result.some((c) => c.value === 'a')).toBe(true)
-    expect(result.some((c) => c.value === 'b')).toBe(true)
+    expect(result.filter((c) => !c.added).map((c) => c.value).join('')).toBe('ab')
   })
 
   it('should handle removed elements at end', () => {
@@ -136,8 +128,7 @@ describe('patienceDiff', () => {
     const result = patienceDiff(old, newSeq)
 
     expect(result.some((c) => c.removed)).toBe(true)
-    expect(result.some((c) => c.value === 'a')).toBe(true)
-    expect(result.some((c) => c.value === 'b')).toBe(true)
+    expect(result.filter((c) => !c.removed).map((c) => c.value).join('')).toBe('ab')
   })
 
   it('should handle added elements at start', () => {
@@ -198,10 +189,7 @@ describe('patienceDiff', () => {
 describe('patienceDiffString', () => {
   it('should diff identical strings', () => {
     const result = patienceDiffString('abc', 'abc')
-    expect(result).toHaveLength(3)
-    expect(result[0]).toEqual({ value: 'a', count: 1 })
-    expect(result[1]).toEqual({ value: 'b', count: 1 })
-    expect(result[2]).toEqual({ value: 'c', count: 1 })
+    expect(result).toEqual([{ value: 'abc', count: 3 }])
   })
 
   it('should diff single character change', () => {

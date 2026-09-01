@@ -12,8 +12,7 @@ import type { DiffResult, DiffOptions } from '../types.js'
 import { tokenizeLines } from './tokenize.js'
 import {
   assertSynchronousDiff,
-  createTextEquality,
-  normalizeForComparison,
+  createTextComparison,
 } from './options.js'
 
 /**
@@ -57,19 +56,20 @@ export function diffLines(
   const newLines = tokenizeLines(newProcessed)
 
   // Create equality function based on options
-  const equals = createTextEquality(options)
+  const { equals, key } = createTextComparison(options)
 
   // Dispatch to selected algorithm
   const algorithm = options?.algorithm ?? 'myers'
   if (algorithm === 'patience') {
     return patienceDiff(oldLines, newLines, equals, {
       timeout: options?.timeout,
+      key,
     })
   }
   if (algorithm === 'histogram') {
     return histogramDiff(oldLines, newLines, equals, {
       timeout: options?.timeout,
-      key: (line) => normalizeForComparison(line, options),
+      key,
     })
   }
   if (algorithm === 'lcs') {

@@ -1,32 +1,34 @@
 # @lpm.dev/neo.diff
 
-> Modern, fast, and tree-shakeable diff library for JavaScript & TypeScript
+`@lpm.dev/neo.diff` compares text, arrays, and objects, and it creates and
+applies unified patches.
 
 ## Features
 
-- 🚀 **Performance-focused**: Linear-space Myers and optimized Patience implementations
-- 📦 **Zero runtime dependencies**: Dual ESM/CJS builds with declaration files
-- 🌳 **Tree-shakeable**: Root and category-level exports
-- 🎯 **TypeScript-first**: Full type safety with strict mode
-- 🔋 **Zero dependencies**: No runtime dependencies
-- 🎨 **Multiple algorithms**: Myers, Patience, Histogram, and explicit LCS
-- 📝 **Text diffing**: Lines, words, characters, sentences
-- 🏗️ **Structured diffing**: JSON, arrays, objects (microdiff-style)
-- 🩹 **Patch support**: Generate, apply, and parse unified diff patches
-- ⚡ **Modern**: ES2022, dual ESM/CJS builds
+- **Text comparison:** Compares lines, words, characters, and sentences.
+- **Structured comparison:** Compares JSON values, arrays, and objects.
+- **Algorithms:** Provides Myers, Patience, Histogram, and explicit LCS
+  implementations.
+- **Patch support:** Creates, formats, parses, validates, and applies unified
+  patches.
+- **Module formats:** Provides ESM, CommonJS, TypeScript declarations, and
+  category entry points.
+- **Dependency surface:** Has no runtime dependencies.
 
-## Installation
+## Install
+
+Install the package with LPM:
 
 ```bash
 lpm install @lpm.dev/neo.diff
 ```
 
-## Quick Start
+## Quick start
 
-### Text Diffing
+### Text comparison
 
 ```typescript
-import { diffLines, diffWords, diffChars } from "@lpm.dev/neo.diff";
+import { diffChars, diffLines, diffWords } from "@lpm.dev/neo.diff";
 
 // Line-by-line diff (most common)
 const lineDiff = diffLines(
@@ -34,10 +36,10 @@ const lineDiff = diffLines(
   "line 1\nmodified\nline 3",
 );
 // => [
-//   { value: 'line 1\n', count: 1 },
-//   { value: 'line 2\n', removed: true, count: 1 },
-//   { value: 'modified\n', added: true, count: 1 },
-//   { value: 'line 3', count: 1 }
+//   { value: "line 1\n", count: 1 },
+//   { value: "line 2\n", removed: true, count: 1 },
+//   { value: "modified\n", added: true, count: 1 },
+//   { value: "line 3", count: 1 }
 // ]
 
 // Word-by-word diff
@@ -47,19 +49,19 @@ const wordDiff = diffWords("Hello world", "Hello there");
 const charDiff = diffChars("abc", "adc");
 ```
 
-### Patience Algorithm (Better for Code)
+### Patience algorithm
 
 ```typescript
 import { diffLinesPatiently } from "@lpm.dev/neo.diff";
 
-// Produces more readable diffs for code with moved blocks
+// Use the Patience algorithm for code with moved blocks.
 const diff = diffLinesPatiently(oldCode, newCode);
 ```
 
-### Structured Diffing
+### Structured comparison
 
 ```typescript
-import { diffJson, diffArrays, diffObjects } from "@lpm.dev/neo.diff";
+import { diffArrays, diffJson, diffObjects } from "@lpm.dev/neo.diff";
 
 // JSON diff (stringifies and diffs line-by-line)
 const jsonDiff = diffJson({ name: "John", age: 30 }, { name: "John", age: 31 });
@@ -70,15 +72,15 @@ const arrayDiff = diffArrays([1, 2, 3], [1, 2, 4]);
 // Object diff (microdiff-style with CREATE/REMOVE/CHANGE)
 const objectDiff = diffObjects({ a: 1, b: 2 }, { a: 1, b: 20, c: 3 });
 // => [
-//   { type: 'CHANGE', path: ['b'], oldValue: 2, value: 20 },
-//   { type: 'CREATE', path: ['c'], value: 3 }
+//   { type: "CHANGE", path: ["b"], oldValue: 2, value: 20 },
+//   { type: "CREATE", path: ["c"], value: 3 }
 // ]
 ```
 
-### Patch Generation & Application
+### Patch creation and application
 
 ```typescript
-import { createPatch, formatPatch, applyPatch } from "@lpm.dev/neo.diff";
+import { applyPatch, createPatch, formatPatch } from "@lpm.dev/neo.diff";
 
 const old = "line 1\nline 2\nline 3";
 const newText = "line 1\nmodified\nline 3";
@@ -98,16 +100,16 @@ const formatted = formatPatch(patch);
 
 // Apply patch
 const result = applyPatch(old, formatted);
-// => { success: true, content: 'line 1\nmodified\nline 3', ... }
+// => { success: true, content: "line 1\nmodified\nline 3", ... }
 ```
 
-## API Documentation
+## API
 
-### Text Diffing
+### Text comparison
 
 #### `diffLines(oldText, newText, options?)`
 
-Compare text line by line. Most commonly used diff function.
+Compares text line by line.
 
 ```typescript
 diffLines("line 1\nline 2", "line 1\nline 3");
@@ -118,33 +120,34 @@ diffLines("line 1\nline 2", "line 1\nline 3");
 - `ignoreWhitespace`: Ignore whitespace differences
 - `ignoreCase`: Ignore case differences
 - `algorithm`: `myers` (default), `patience`, `histogram`, or `lcs`
-- `timeout`: Maximum synchronous computation time in milliseconds (default: 5000)
+- `timeout`: Maximum synchronous computation time in milliseconds
+  (default: 5000)
 - `normalizeLineEndings`: Normalize CRLF/CR to LF for line diffs (default: true)
 
-`useWorker: true` is rejected by synchronous APIs. Worker execution requires a
-future asynchronous API and is not silently simulated on the calling thread.
+Synchronous APIs reject `useWorker: true`. The package does not simulate worker
+execution on the calling thread.
 
 #### `diffLinesPatiently(oldText, newText, options?)`
 
-Line diff using Patience algorithm. Better for code with moved sections.
+Compares lines with the Patience algorithm.
 
 #### `diffWords(oldText, newText, options?)`
 
-Compare text word by word.
+Compares text word by word.
 
 #### `diffChars(oldText, newText, options?)`
 
-Compare text character by character.
+Compares text character by character.
 
 #### `diffSentences(oldText, newText, options?)`
 
-Compare text sentence by sentence.
+Compares text sentence by sentence.
 
-### Structured Diffing
+### Structured comparison
 
 #### `diffJson(oldValue, newValue, options?)`
 
-Diff JSON-serializable values. Stringifies with pretty-printing and diffs line-by-line.
+Formats JSON-serializable values and compares them line by line.
 
 ```typescript
 diffJson({ name: "John" }, { name: "Jane" });
@@ -152,7 +155,7 @@ diffJson({ name: "John" }, { name: "Jane" });
 
 #### `diffArrays(oldArray, newArray, equals?)`
 
-Diff arrays element by element. Supports custom equality function.
+Compares arrays element by element. An optional function controls equality.
 
 ```typescript
 diffArrays([1, 2, 3], [1, 2, 4]);
@@ -163,19 +166,22 @@ diffArrays(users, newUsers, (a, b) => a.id === b.id);
 
 #### `diffObjects(oldObj, newObj)`
 
-Diff objects with microdiff-style output (CREATE/REMOVE/CHANGE operations).
+Compares objects and returns `CREATE`, `REMOVE`, and `CHANGE` operations.
+
+Structured traversal and cloning stop at 512 nested container levels. Deeper
+input throws a `RangeError`.
 
 ```typescript
 diffObjects({ a: 1 }, { a: 2, b: 3 });
 // => [
-//   { type: 'CHANGE', path: ['a'], oldValue: 1, value: 2 },
-//   { type: 'CREATE', path: ['b'], value: 3 }
+//   { type: "CHANGE", path: ["a"], oldValue: 1, value: 2 },
+//   { type: "CREATE", path: ["b"], value: 3 }
 // ]
 ```
 
 #### `applyChanges(obj, changes)`
 
-Apply structured changes to recreate an object.
+Applies structured changes to recreate an object.
 
 ```typescript
 const changes = diffObjects(oldObj, newObj);
@@ -183,25 +189,30 @@ const result = applyChanges(oldObj, changes);
 // result === newObj
 ```
 
-### Patch Support
+`diffJson` uses the same 512-level nesting limit. It also caps projected
+serialized input at 4 MiB and traversal at 100,000 containers. Excessive input
+throws a controlled `RangeError`.
+
+### Patch support
 
 #### `createPatch(oldStr, newStr, oldFileName?, newFileName?, options?)`
 
-Create a patch structure from two strings.
+Creates a patch structure from two strings.
 
 #### `formatPatch(patch, oldHeader?, newHeader?)`
 
-Format a patch as unified diff string (compatible with `git diff` and `patch` command).
+Formats a patch as a unified diff string for `git diff` and `patch` consumers.
 
 #### `createTwoFilesPatch(oldStr, newStr, oldPath, newPath, oldHeader?, newHeader?, options?)`
 
-Create a formatted unified diff patch in one step.
+Creates a formatted unified patch in one operation.
 
 #### `applyPatch(source, patch, options?)`
 
-Apply a validated unified diff patch to source text. Returns a `PatchResult`
-with the resulting content, applied-hunk count, and rejected-hunk diagnostics.
-CRLF style and final-newline markers are preserved.
+Applies a validated unified patch to source text. The `PatchResult` includes the
+content, applied-hunk count, and rejected-hunk diagnostics.
+
+The function preserves CRLF style and final-newline markers.
 
 ```typescript
 applyPatch(source, patchString, { fuzzFactor: 2 });
@@ -209,58 +220,77 @@ applyPatch(source, patchString, { fuzzFactor: 2 });
 
 #### `parsePatch(patchContent)`
 
-Parse a unified diff patch string into structured format.
+Parses a unified patch string into a structure.
 
 #### `validatePatch(patch)`
 
-Validate a parsed patch structure.
+Validates a parsed patch structure.
 
 ### Algorithms
 
 #### `myersDiff(oldSeq, newSeq, equals?)`
 
-Myers diff algorithm for any sequence. Fast general-purpose algorithm.
+Compares any sequence with the Myers algorithm.
 
 #### `patienceDiff(oldSeq, newSeq, equals?)`
 
-Patience diff algorithm. Better for code with moved sections.
+Compares any sequence with the Patience algorithm.
 
 #### `histogramDiff(oldSeq, newSeq, equals?, options?)`
 
-Histogram-style diff using low-frequency anchors and a Myers fallback.
+Compares sequences with low-frequency anchors and a Myers fallback.
 
 #### `lcsDiff(oldSeq, newSeq, equals?, options?)`
 
-Explicit dynamic-programming longest-common-subsequence diff. Its quadratic
-matrix is capped at 10,000,000 cells to avoid accidental memory exhaustion.
+Compares sequences with a dynamic-programming longest-common-subsequence
+algorithm. The quadratic matrix has a limit of 10,000,000 cells.
 
 ### Utilities
 
 #### `computeLCS(oldSeq, newSeq, equals?)`
 
-Compute Longest Common Subsequence.
+Computes the longest-common-subsequence matrix. The JavaScript matrix has a
+limit of 1,000,000 cells.
+
+Use `lcsDiff` for larger comparisons that do not require direct matrix access.
 
 #### `editDistance(str1, str2)`
 
-Calculate Levenshtein edit distance.
+Calculates Levenshtein edit distance with linear memory. After prefix and suffix
+removal, the comparison has a limit of 10,000,000 cells.
 
 #### `similarity(str1, str2)`
 
-Calculate similarity score (0-1) between strings.
+Calculates a string similarity score from `0` through `1`.
 
 #### `normalizeText(text, ignoreWhitespace?, ignoreCase?)`
 
-Normalize text for comparison.
+Normalizes text for comparison.
 
 ## Performance
 
-The checked-in Vitest benchmarks compare line/word operations with `diff`,
-object operations with `microdiff`, and all four built-in algorithms on the
-same inputs. Results vary by runtime and hardware, so this README does not
-embed unrepeatable throughput or bundle-size claims. See [BENCHMARKS.md](./BENCHMARKS.md)
-for the benchmark matrix and exact commands.
+The repository includes Vitest benchmarks for line, word, and object operations.
+The benchmarks also compare all four built-in algorithms on the same inputs.
 
-## Tree-Shaking
+Results vary by runtime and hardware. See [BENCHMARKS.md](./BENCHMARKS.md) for
+the benchmark matrix and exact commands.
+
+Run the benchmark suite:
+
+```bash
+lpm run bench
+```
+
+## Package entry points
+
+| Import                         | Purpose                                       |
+| ------------------------------ | --------------------------------------------- |
+| `@lpm.dev/neo.diff`            | Complete public API.                          |
+| `@lpm.dev/neo.diff/text`       | Text comparison functions.                    |
+| `@lpm.dev/neo.diff/structured` | JSON, array, and object comparison functions. |
+| `@lpm.dev/neo.diff/patch`      | Unified patch functions.                      |
+
+Bundlers can remove unused named exports:
 
 Import only what you need:
 
@@ -276,9 +306,9 @@ import { diffLines, diffWords } from "@lpm.dev/neo.diff/text";
 import { diffJson, diffObjects } from "@lpm.dev/neo.diff/structured";
 ```
 
-## Options
+## Behavior and limits
 
-### DiffOptions
+### `DiffOptions`
 
 ```typescript
 interface DiffOptions {
@@ -291,7 +321,7 @@ interface DiffOptions {
 }
 ```
 
-### PatchOptions
+### `PatchOptions`
 
 ```typescript
 interface PatchOptions {
@@ -301,9 +331,9 @@ interface PatchOptions {
 }
 ```
 
-## Real-World Examples
+## Examples
 
-### Git-style Diff
+### Git-style diff
 
 ```typescript
 import { createTwoFilesPatch } from "@lpm.dev/neo.diff";
@@ -324,7 +354,7 @@ console.log(patch);
 // ...
 ```
 
-### Testing Framework
+### Test failure output
 
 ```typescript
 import { diffLines } from "@lpm.dev/neo.diff";
@@ -345,7 +375,7 @@ function assertTextEquals(expected: string, actual: string) {
 }
 ```
 
-### API Response Validation
+### API response comparison
 
 ```typescript
 import { diffObjects } from "@lpm.dev/neo.diff";
@@ -354,10 +384,10 @@ const expected = { status: 200, data: { id: 1, name: "Test" } };
 const actual = { status: 200, data: { id: 1, name: "Production" } };
 
 const changes = diffObjects(expected, actual);
-// => [{ type: 'CHANGE', path: ['data', 'name'], oldValue: 'Test', value: 'Production' }]
+// => [{ type: "CHANGE", path: ["data", "name"], oldValue: "Test", value: "Production" }]
 ```
 
-### Configuration Diff
+### Configuration comparison
 
 ```typescript
 import { diffJson } from "@lpm.dev/neo.diff";
@@ -375,8 +405,8 @@ Full TypeScript support with strict mode:
 
 ```typescript
 import type {
-  DiffResult,
   DiffChange,
+  DiffResult,
   StructuredDiffChange,
 } from "@lpm.dev/neo.diff";
 
@@ -388,11 +418,13 @@ if (change.added) {
 }
 ```
 
-## Requirements
+## Runtime support
 
-- Node.js 18+ or modern browsers
-- TypeScript 5.0+ (for TypeScript users)
+- **Node.js:** 18 or later
+- **Browsers:** Modern browsers with ES2022 support
+- **Module formats:** ESM and CommonJS
+- **TypeScript:** 5.0 or later, with declaration files included
 
 ## License
 
-MIT
+MIT. See [LICENSE](./LICENSE).

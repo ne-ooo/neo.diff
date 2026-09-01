@@ -12,8 +12,7 @@ import type { DiffResult, DiffOptions } from '../types.js'
 import { tokenizeSentences } from './tokenize.js'
 import {
   assertSynchronousDiff,
-  createTextEquality,
-  normalizeForComparison,
+  createTextComparison,
 } from './options.js'
 
 /**
@@ -52,19 +51,20 @@ export function diffSentences(
   const newSentences = tokenizeSentences(newText)
 
   // Create equality function based on options
-  const equals = createTextEquality(options)
+  const { equals, key } = createTextComparison(options)
 
   // Dispatch to selected algorithm
   const algorithm = options?.algorithm ?? 'myers'
   if (algorithm === 'patience') {
     return patienceDiff(oldSentences, newSentences, equals, {
       timeout: options?.timeout,
+      key,
     })
   }
   if (algorithm === 'histogram') {
     return histogramDiff(oldSentences, newSentences, equals, {
       timeout: options?.timeout,
-      key: (sentence) => normalizeForComparison(sentence, options),
+      key,
     })
   }
   if (algorithm === 'lcs') {

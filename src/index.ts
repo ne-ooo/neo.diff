@@ -20,6 +20,7 @@
 export { myersDiff, myersDiffString, DiffTimeoutError } from './core/myers.js'
 export type { MyersDiffOptions } from './core/myers.js'
 export { patienceDiff, patienceDiffString } from './core/patience.js'
+export type { PatienceDiffOptions } from './core/patience.js'
 export { histogramDiff } from './core/histogram.js'
 export type { HistogramDiffOptions } from './core/histogram.js'
 export { lcsDiff, lcsDiffString } from './core/lcs.js'
@@ -32,6 +33,12 @@ export {
   diffWords,
   diffChars,
   diffSentences,
+  tokenizeLines,
+  tokenizeWords,
+  tokenizeChars,
+  tokenizeSentences,
+  stripNewline,
+  joinTokens,
 } from './text/index.js'
 
 // Common utilities

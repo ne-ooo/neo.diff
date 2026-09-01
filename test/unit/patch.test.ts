@@ -105,8 +105,8 @@ describe('formatPatch', () => {
     const patch = createPatch(old, newText, 'old.txt', 'new.txt')
     const formatted = formatPatch(patch, 'a/old.txt', 'b/new.txt')
 
-    expect(formatted).toContain('--- a/old.txt')
-    expect(formatted).toContain('+++ b/new.txt')
+    expect(formatted).toContain('--- old.txt\ta/old.txt')
+    expect(formatted).toContain('+++ new.txt\tb/new.txt')
   })
 })
 

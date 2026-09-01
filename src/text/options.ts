@@ -13,10 +13,27 @@ export function assertSynchronousDiff(options?: DiffOptions): void {
 export function createTextEquality(
   options?: DiffOptions
 ): EqualityFn<string> | undefined {
-  if (!options?.ignoreWhitespace && !options?.ignoreCase) return undefined
+  return createTextComparison(options).equals
+}
 
-  return (a, b) =>
-    normalizeForComparison(a, options) === normalizeForComparison(b, options)
+export interface TextComparison {
+  equals?: EqualityFn<string>
+  key?: (value: string) => string
+}
+
+export function createTextComparison(options?: DiffOptions): TextComparison {
+  if (!options?.ignoreWhitespace && !options?.ignoreCase) return {}
+
+  const cache = new Map<string, string>()
+  const key = (value: string): string => {
+    const cached = cache.get(value)
+    if (cached !== undefined || cache.has(value)) return cached!
+    const normalized = normalizeForComparison(value, options)
+    cache.set(value, normalized)
+    return normalized
+  }
+
+  return { equals: (a, b) => key(a) === key(b), key }
 }
 
 export function normalizeForComparison(

@@ -121,6 +121,11 @@ diffSentences('First. Second.', 'First. Third.', { algorithm: 'lcs' })
 
 ## Structured Diffing
 
+Structured object cloning/traversal and JSON serialization accept at most 512
+nested container levels. JSON diffing also caps projected serialized input at
+4 MiB and traversal at 100,000 containers. Excessive input throws a controlled
+`RangeError`.
+
 ### JSON diffing — smart serialization
 
 ```typescript
@@ -139,6 +144,9 @@ Key features:
 | `function hello() {}` | `"[Function: hello]"` |
 | `Symbol('test')` | `"[Symbol: test]"` |
 | `undefined` | `"[undefined]"` |
+
+Literal strings that already use one of these reserved tags are escaped with
+`[String: ...]`, so a string value cannot compare equal to a non-JSON value.
 
 ```typescript
 // Disable key sorting to detect order changes

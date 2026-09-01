@@ -126,17 +126,20 @@ export function parsePatch(patchContent: string, options?: ParsePatchOptions): P
       // Start of new patch - old file header
       if (currentPatch) finishPatch()
 
-      const oldFileName = line.slice(4).trim()
+      const oldHeader = parseFileHeader(line.slice(4))
       currentPatch = {
-        oldFileName,
+        oldFileName: oldHeader.fileName,
         newFileName: '',
+        oldHeader: oldHeader.header,
         hunks: [],
         newlineAtEnd: /(?:\r\n|\r|\n)$/.test(patchContent),
       }
     } else if (line.startsWith('+++ ')) {
       // New file header
       if (currentPatch) {
-        currentPatch.newFileName = line.slice(4).trim()
+        const newHeader = parseFileHeader(line.slice(4))
+        currentPatch.newFileName = newHeader.fileName
+        currentPatch.newHeader = newHeader.header
       } else if (options?.strict) {
         throw new Error(`New file header without old file header at line ${i + 1}`)
       }
@@ -245,7 +248,8 @@ export function validatePatch(patch: ParsedPatch): boolean {
       (hunk.oldStart === 0 && hunk.oldLines !== 0) ||
       (hunk.newStart === 0 && hunk.newLines !== 0) ||
       (hunk.oldLines > 0 && hunk.oldStart < 1) ||
-      (hunk.newLines > 0 && hunk.newStart < 1)
+      (hunk.newLines > 0 && hunk.newStart < 1) ||
+      (hunk.oldLines === 0 && hunk.newLines === 0)
     ) {
       return false
     }
@@ -279,6 +283,18 @@ export function validatePatch(patch: ParsedPatch): boolean {
   }
 
   return true
+}
+
+function parseFileHeader(value: string): {
+  fileName: string
+  header?: string
+} {
+  const separator = value.indexOf('\t')
+  if (separator === -1) return { fileName: value.trim() }
+
+  const fileName = value.slice(0, separator).trim()
+  const header = value.slice(separator + 1).trim()
+  return { fileName, header: header === '' ? undefined : header }
 }
 
 function isHunkComplete(

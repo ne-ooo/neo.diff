@@ -29,9 +29,16 @@ export type DiffResult = DiffChange[]
  * Structured diff change (for objects/arrays, like microdiff)
  */
 export type StructuredDiffChange =
-  | { type: 'CREATE'; path: (string | number)[]; value: any }
-  | { type: 'REMOVE'; path: (string | number)[]; oldValue: any }
-  | { type: 'CHANGE'; path: (string | number)[]; oldValue: any; value: any }
+  | { type: 'CREATE'; path: (string | number)[]; value: any; hole?: boolean }
+  | { type: 'REMOVE'; path: (string | number)[]; oldValue: any; oldHole?: boolean }
+  | {
+      type: 'CHANGE'
+      path: (string | number)[]
+      oldValue: any
+      value: any
+      hole?: boolean
+      oldHole?: boolean
+    }
 
 /**
  * Options for diff operations

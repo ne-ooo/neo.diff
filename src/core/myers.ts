@@ -53,6 +53,26 @@ export function myersDiff<T>(
   equals: EqualityFn<T> = (a, b) => a === b,
   options?: MyersDiffOptions
 ): DiffResult {
+  return runMyersDiff(oldSeq, newSeq, equals, options, true)
+}
+
+/** Internal count-only edit script used by structured array diffing. */
+export function myersDiffEdits<T>(
+  oldSeq: T[],
+  newSeq: T[],
+  equals: EqualityFn<T> = (a, b) => a === b,
+  options?: MyersDiffOptions
+): DiffResult {
+  return runMyersDiff(oldSeq, newSeq, equals, options, false)
+}
+
+function runMyersDiff<T>(
+  oldSeq: T[],
+  newSeq: T[],
+  equals: EqualityFn<T>,
+  options: MyersDiffOptions | undefined,
+  materializeValues: boolean
+): DiffResult {
   const changes: DiffChange[] = []
   const execution = createExecution(options?.timeout)
   diffRange(
@@ -64,7 +84,8 @@ export function myersDiff<T>(
     newSeq.length,
     equals,
     execution,
-    changes
+    changes,
+    materializeValues
   )
   return changes
 }
@@ -89,7 +110,8 @@ function diffRange<T>(
   newEnd: number,
   equals: EqualityFn<T>,
   execution: DiffExecution,
-  changes: DiffChange[]
+  changes: DiffChange[],
+  materializeValues: boolean
 ): void {
   checkDeadline(execution, true)
 
@@ -106,7 +128,14 @@ function diffRange<T>(
     checkDeadline(execution)
   }
 
-  appendChange(changes, 'keep', oldSeq, oldStart, oldStart + prefixLength)
+  appendChange(
+    changes,
+    'keep',
+    oldSeq,
+    oldStart,
+    oldStart + prefixLength,
+    materializeValues
+  )
   oldStart += prefixLength
   newStart += prefixLength
 
@@ -127,9 +156,23 @@ function diffRange<T>(
   const newMiddleEnd = newEnd - suffixLength
 
   if (oldStart === oldMiddleEnd) {
-    appendChange(changes, 'insert', newSeq, newStart, newMiddleEnd)
+    appendChange(
+      changes,
+      'insert',
+      newSeq,
+      newStart,
+      newMiddleEnd,
+      materializeValues
+    )
   } else if (newStart === newMiddleEnd) {
-    appendChange(changes, 'delete', oldSeq, oldStart, oldMiddleEnd)
+    appendChange(
+      changes,
+      'delete',
+      oldSeq,
+      oldStart,
+      oldMiddleEnd,
+      materializeValues
+    )
   } else {
     const split = findBisectSplit(
       oldSeq,
@@ -147,8 +190,22 @@ function diffRange<T>(
       (split.oldIndex === oldStart && split.newIndex === newStart) ||
       (split.oldIndex === oldMiddleEnd && split.newIndex === newMiddleEnd)
     ) {
-      appendChange(changes, 'delete', oldSeq, oldStart, oldMiddleEnd)
-      appendChange(changes, 'insert', newSeq, newStart, newMiddleEnd)
+      appendChange(
+        changes,
+        'delete',
+        oldSeq,
+        oldStart,
+        oldMiddleEnd,
+        materializeValues
+      )
+      appendChange(
+        changes,
+        'insert',
+        newSeq,
+        newStart,
+        newMiddleEnd,
+        materializeValues
+      )
     } else {
       diffRange(
         oldSeq,
@@ -159,7 +216,8 @@ function diffRange<T>(
         split.newIndex,
         equals,
         execution,
-        changes
+        changes,
+        materializeValues
       )
       diffRange(
         oldSeq,
@@ -170,12 +228,20 @@ function diffRange<T>(
         newMiddleEnd,
         equals,
         execution,
-        changes
+        changes,
+        materializeValues
       )
     }
   }
 
-  appendChange(changes, 'keep', oldSeq, oldMiddleEnd, oldEnd)
+  appendChange(
+    changes,
+    'keep',
+    oldSeq,
+    oldMiddleEnd,
+    oldEnd,
+    materializeValues
+  )
 }
 
 function findBisectSplit<T>(
@@ -321,12 +387,15 @@ function appendChange<T>(
   type: 'keep' | 'insert' | 'delete',
   sequence: T[],
   start: number,
-  end: number
+  end: number,
+  materializeValues: boolean
 ): void {
   if (end <= start) return
 
   const next: DiffChange = {
-    value: sequence.slice(start, end).map(String).join(''),
+    value: materializeValues
+      ? sequence.slice(start, end).map(String).join('')
+      : '',
     count: end - start,
   }
   if (type === 'insert') next.added = true

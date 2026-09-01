@@ -395,7 +395,7 @@ describe('applyChanges', () => {
     expect(diffObjects({ values: old }, { values: newArray })).toEqual([])
   })
 
-  it('should reject __proto__ prototype pollution paths', () => {
+  it('should apply __proto__ as safe own data without prototype pollution', () => {
     const changes = [
       {
         type: 'CREATE' as const,
@@ -404,13 +404,14 @@ describe('applyChanges', () => {
       },
     ]
 
-    expect(() => applyChanges({}, changes)).toThrow(
-      'Unsafe change path segment: "__proto__"'
-    )
+    const result = applyChanges({}, changes)
+
+    expect(Object.hasOwn(result, '__proto__')).toBe(true)
+    expect((result.__proto__ as Record<string, unknown>).polluted).toBe(true)
     expect(({} as Record<string, unknown>).polluted).toBeUndefined()
   })
 
-  it('should reject constructor.prototype pollution paths', () => {
+  it('should apply constructor.prototype as safe own data', () => {
     const changes = [
       {
         type: 'CREATE' as const,
@@ -419,9 +420,15 @@ describe('applyChanges', () => {
       },
     ]
 
-    expect(() => applyChanges({}, changes)).toThrow(
-      'Unsafe change path segment: "constructor"'
-    )
+    const result = applyChanges({}, changes)
+
+    expect(Object.hasOwn(result, 'constructor')).toBe(true)
+    expect(
+      ((result.constructor as Record<string, unknown>).prototype as Record<
+        string,
+        unknown
+      >).polluted
+    ).toBe(true)
     expect(({} as Record<string, unknown>).polluted).toBeUndefined()
   })
 

@@ -18,6 +18,7 @@ For a less noisy comparison, run one benchmark file at a time:
 ./node_modules/.bin/vitest bench test/benchmarks/vs-diff.bench.ts --run
 ./node_modules/.bin/vitest bench test/benchmarks/structured.bench.ts --run
 ./node_modules/.bin/vitest bench test/benchmarks/algorithms.bench.ts --run
+./node_modules/.bin/vitest bench test/benchmarks/hot-paths.bench.ts --run
 ```
 
 Record the commit, Node.js version, operating system, CPU, and power mode when
@@ -35,6 +36,7 @@ by Vitest instead of combining measurements from different machines.
 | `structured.bench.ts` | Small, nested, and deeply nested object diffs | `microdiff` |
 | `structured.bench.ts` | API-response and configuration object diffs | `microdiff` |
 | `algorithms.bench.ts` | Myers, Patience, Histogram, and LCS | Other neo.diff algorithms |
+| `hot-paths.bench.ts` | Sparse patch generation/application, common utilities, normalized Patience, tokenizers, and contiguous structured edits | Scaling regression baselines |
 
 JSON serialization and array scenarios in `structured.bench.ts` remain
 neo.diff-only because `microdiff` is an object diff and does not provide an
@@ -45,8 +47,10 @@ equivalent pretty-printed JSON or sequence-edit API.
 - Myers is the default general-purpose algorithm and uses linear-space bisect
   reconstruction.
 - Patience uses compact identity maps plus an O(n log n) anchor LIS, followed
-  by Myers in unmatched regions. Custom comparators retain a scan fallback
-  because arbitrary equality functions cannot safely key a `Map`.
+  by Myers in unmatched regions. Custom comparators can provide a stable
+  `key` option for linear-time unique matching. Comparators without a key
+  fall back directly to Myers because arbitrary equality cannot safely key a
+  Map without a quadratic uniqueness scan.
 - Histogram builds one ordered chain of low-frequency anchors, then applies
   Myers only in gaps without anchors.
 - LCS stores one byte of backtracking direction per quadratic cell and keeps

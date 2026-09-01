@@ -21,7 +21,12 @@ import {
   myersDiff,
   type MyersDiffOptions,
 } from './myers.js'
-import type { DiffResult, EqualityFn } from '../types.js'
+import type { DiffChange, DiffResult, EqualityFn } from '../types.js'
+
+export interface PatienceDiffOptions<T> extends MyersDiffOptions {
+  /** Stable comparison key used to accelerate custom equality */
+  key?: (value: T) => unknown
+}
 
 interface PatienceMatch<T> {
   oldIndex: number
@@ -51,7 +56,7 @@ export function patienceDiff<T>(
   oldSeq: T[],
   newSeq: T[],
   equals: EqualityFn<T> = defaultEquals,
-  options?: MyersDiffOptions
+  options?: PatienceDiffOptions<T>
 ): DiffResult {
   const timing = createPatienceTiming(options?.timeout)
   checkPatienceDeadline(timing, true)
@@ -77,11 +82,21 @@ export function patienceDiff<T>(
     ]
   }
 
+  // Arbitrary equality cannot be grouped safely in a Map. Falling back to
+  // Myers avoids a quadratic uniqueness pre-pass; callers that want Patience
+  // anchors with custom equality can provide a stable key.
+  if (equals !== defaultEquals && !options?.key) {
+    return myersDiff(oldSeq, newSeq, equals, {
+      timeout: remainingPatienceTime(timing),
+    })
+  }
+
   // Step 1: Find unique matching elements
   const uniqueMatches = findUniqueMatches(
     oldSeq,
     newSeq,
     equals,
+    options?.key,
     timing
   )
 
@@ -111,11 +126,11 @@ export function patienceDiff<T>(
       const regionDiff = myersDiff(oldRegion, newRegion, equals, {
         timeout: remainingPatienceTime(timing),
       })
-      changes.push(...regionDiff)
+      appendPatienceChanges(changes, regionDiff)
     }
 
     // Add the match itself (unchanged)
-    changes.push({
+    appendPatienceChange(changes, {
       value: String(oldSeq[match.oldIndex]),
       count: 1,
     })
@@ -131,7 +146,7 @@ export function patienceDiff<T>(
     const regionDiff = myersDiff(oldRegion, newRegion, equals, {
       timeout: remainingPatienceTime(timing),
     })
-    changes.push(...regionDiff)
+    appendPatienceChanges(changes, regionDiff)
   }
 
   return changes
@@ -152,8 +167,13 @@ function findUniqueMatches<T>(
   oldSeq: T[],
   newSeq: T[],
   equals: EqualityFn<T>,
+  key: ((value: T) => unknown) | undefined,
   timing: PatienceTiming
 ): Array<{ oldIndex: number; newIndex: number; value: T }> {
+  if (key) {
+    return findUniqueMatchesWithKey(oldSeq, newSeq, equals, key, timing)
+  }
+
   if (equals === defaultEquals) {
     return findUniqueMatchesWithDefaultEquality(
       oldSeq,
@@ -162,12 +182,49 @@ function findUniqueMatches<T>(
     )
   }
 
-  return findUniqueMatchesWithCustomEquality(
-    oldSeq,
-    newSeq,
-    equals,
-    timing
-  )
+  return findUniqueMatchesWithDefaultEquality(oldSeq, newSeq, timing)
+}
+
+function findUniqueMatchesWithKey<T>(
+  oldSeq: T[],
+  newSeq: T[],
+  equals: EqualityFn<T>,
+  keyOf: (value: T) => unknown,
+  timing: PatienceTiming
+): PatienceMatch<T>[] {
+  const oldCounts = countUniqueKeyPositions(oldSeq, keyOf, timing)
+  const newCounts = countUniqueKeyPositions(newSeq, keyOf, timing)
+  const matches: PatienceMatch<T>[] = []
+
+  for (const [key, oldPosition] of oldCounts) {
+    checkPatienceDeadline(timing)
+    const newPosition = newCounts.get(key)
+    if (oldPosition <= 0 || newPosition === undefined || newPosition <= 0) continue
+
+    const oldIndex = oldPosition - 1
+    const newIndex = newPosition - 1
+    if (equals(oldSeq[oldIndex]!, newSeq[newIndex]!)) {
+      matches.push({ oldIndex, newIndex, value: oldSeq[oldIndex]! })
+    }
+  }
+
+  return matches
+}
+
+function countUniqueKeyPositions<T>(
+  sequence: T[],
+  keyOf: (value: T) => unknown,
+  timing: PatienceTiming
+): Map<unknown, number> {
+  const positions = new Map<unknown, number>()
+  for (let index = 0; index < sequence.length; index++) {
+    checkPatienceDeadline(timing)
+    const key = keyOf(sequence[index]!)
+    const position = positions.get(key)
+    if (position === undefined) positions.set(key, index + 1)
+    else if (position !== 0) positions.set(key, 0)
+  }
+  return positions
 }
 
 function findUniqueMatchesWithDefaultEquality<T>(
@@ -216,60 +273,6 @@ function countUniquePositions<T>(
   }
 
   return positions
-}
-
-function findUniqueMatchesWithCustomEquality<T>(
-  oldSeq: T[],
-  newSeq: T[],
-  equals: EqualityFn<T>,
-  timing: PatienceTiming
-): PatienceMatch<T>[] {
-  // A custom comparator cannot be represented safely as a Map key, so this
-  // compatibility path intentionally retains comparator-based scans.
-  const oldCounts: Array<{ value: T; count: number; index: number }> = []
-  const newCounts: Array<{ value: T; count: number; index: number }> = []
-
-  // Count in old sequence
-  for (let index = 0; index < oldSeq.length; index++) {
-    checkPatienceDeadline(timing)
-    const item = oldSeq[index]!
-    const existing = oldCounts.find(c => equals(c.value, item))
-    if (existing) {
-      existing.count++
-    } else {
-      oldCounts.push({ value: item, count: 1, index })
-    }
-  }
-
-  // Count in new sequence
-  for (let index = 0; index < newSeq.length; index++) {
-    checkPatienceDeadline(timing)
-    const item = newSeq[index]!
-    const existing = newCounts.find(c => equals(c.value, item))
-    if (existing) {
-      existing.count++
-    } else {
-      newCounts.push({ value: item, count: 1, index })
-    }
-  }
-
-  // Find unique matches (appears exactly once in each)
-  const matches: PatienceMatch<T>[] = []
-
-  for (const oldCount of oldCounts) {
-    checkPatienceDeadline(timing)
-    const newCount = newCounts.find(c => equals(c.value, oldCount.value))
-
-    if (oldCount.count === 1 && newCount?.count === 1) {
-      matches.push({
-        oldIndex: oldCount.index,
-        newIndex: newCount.index,
-        value: oldCount.value,
-      })
-    }
-  }
-
-  return matches
 }
 
 /**
@@ -342,9 +345,27 @@ function findLCSOfMatches(
 export function patienceDiffString(
   oldStr: string,
   newStr: string,
-  options?: MyersDiffOptions
+  options?: PatienceDiffOptions<string>
 ): DiffResult {
   return patienceDiff([...oldStr], [...newStr], undefined, options)
+}
+
+function appendPatienceChanges(target: DiffResult, source: DiffResult): void {
+  for (const change of source) appendPatienceChange(target, change)
+}
+
+function appendPatienceChange(target: DiffResult, change: DiffChange): void {
+  const previous = target[target.length - 1]
+  if (
+    previous &&
+    Boolean(previous.added) === Boolean(change.added) &&
+    Boolean(previous.removed) === Boolean(change.removed)
+  ) {
+    previous.value += change.value
+    previous.count = (previous.count ?? 0) + (change.count ?? 0)
+  } else {
+    target.push({ ...change })
+  }
 }
 
 interface PatienceTiming {

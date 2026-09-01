@@ -108,8 +108,8 @@ export function formatPatch(
   const lines: string[] = []
 
   // File headers
-  lines.push(`--- ${oldHeader ?? patch.oldFileName}`)
-  lines.push(`+++ ${newHeader ?? patch.newFileName}`)
+  lines.push(formatFileHeader('---', patch.oldFileName, oldHeader ?? patch.oldHeader))
+  lines.push(formatFileHeader('+++', patch.newFileName, newHeader ?? patch.newHeader))
 
   // Hunks
   for (const hunk of patch.hunks) {
@@ -207,16 +207,45 @@ function createHunks(
     }
   }
 
-  const totalOldLines = entries.filter((entry) => entry.operation !== '+').length
-  const totalNewLines = entries.filter((entry) => entry.operation !== '-').length
+  let totalOldLines = 0
+  let totalNewLines = 0
+  for (const entry of entries) {
+    if (entry.operation !== '+') totalOldLines++
+    if (entry.operation !== '-') totalNewLines++
+  }
+
+  let cursor = 0
+  let oldSeen = 0
+  let newSeen = 0
 
   return ranges.map(({ start, end }) => {
-    const before = entries.slice(0, start)
-    const selected = entries.slice(start, end + 1)
-    const oldBefore = before.filter((entry) => entry.operation !== '+').length
-    const newBefore = before.filter((entry) => entry.operation !== '-').length
-    const oldLines = selected.filter((entry) => entry.operation !== '+').length
-    const newLines = selected.filter((entry) => entry.operation !== '-').length
+    while (cursor < start) {
+      const entry = entries[cursor]!
+      if (entry.operation !== '+') oldSeen++
+      if (entry.operation !== '-') newSeen++
+      cursor++
+    }
+
+    const oldBefore = oldSeen
+    const newBefore = newSeen
+    let oldLines = 0
+    let newLines = 0
+    const lines: string[] = []
+
+    while (cursor <= end) {
+      const entry = entries[cursor]!
+      if (entry.operation !== '+') {
+        oldSeen++
+        oldLines++
+      }
+      if (entry.operation !== '-') {
+        newSeen++
+        newLines++
+      }
+      lines.push(`${entry.operation}${entry.text}`)
+      cursor++
+    }
+
     const oldEnd = oldBefore + oldLines
     const newEnd = newBefore + newLines
 
@@ -225,7 +254,7 @@ function createHunks(
       newStart: newLines === 0 ? newBefore : newBefore + 1,
       oldLines,
       newLines,
-      lines: selected.map((entry) => `${entry.operation}${entry.text}`),
+      lines,
       oldNoNewlineAtEnd:
         oldNoNewlineAtEnd && oldLines > 0 && oldEnd === totalOldLines
           ? true
@@ -236,6 +265,21 @@ function createHunks(
           : undefined,
     }
   })
+}
+
+function formatFileHeader(
+  prefix: '---' | '+++',
+  fileName: string,
+  header: string | undefined
+): string {
+  if (/[\r\n\t]/.test(fileName)) {
+    throw new TypeError('Patch file names must not contain tabs or newlines')
+  }
+  if (header !== undefined && /[\r\n]/.test(header)) {
+    throw new TypeError('Patch headers must not contain newlines')
+  }
+
+  return `${prefix} ${fileName}${header === undefined ? '' : `\t${header}`}`
 }
 
 function splitDiffLines(value: string): string[] {
