@@ -5,6 +5,7 @@
  */
 
 import type { EqualityFn, DiffChange } from '../types.js'
+import { defaultEquals, sliceToString } from './myers-internal.js'
 
 const MAX_LCS_MATRIX_CELLS = 1_000_000
 const MAX_EDIT_DISTANCE_CELLS = 10_000_000
@@ -67,14 +68,19 @@ export function backtrackLCS<T>(
   dp: number[][],
   oldSeq: T[],
   newSeq: T[],
-  equals: EqualityFn<T> = (a, b) => a === b
+  equals: EqualityFn<T> = defaultEquals
 ): Array<{ oldIndex: number; newIndex: number }> {
   const matches: Array<{ oldIndex: number; newIndex: number }> = []
+  const strictEq = equals === defaultEquals
   let i = oldSeq.length
   let j = newSeq.length
 
   while (i > 0 && j > 0) {
-    if (equals(oldSeq[i - 1]!, newSeq[j - 1]!)) {
+    if (
+      strictEq
+        ? oldSeq[i - 1] === newSeq[j - 1]
+        : equals(oldSeq[i - 1]!, newSeq[j - 1]!)
+    ) {
       matches.push({ oldIndex: i - 1, newIndex: j - 1 })
       i--
       j--
@@ -134,18 +140,21 @@ export function buildChangesFromMatches<T>(
   for (const match of matches) {
     // Add deletions before this match
     if (oldPos < match.oldIndex) {
-      const deleted = oldSeq.slice(oldPos, match.oldIndex)
-      appendRun('delete', deleted.map(String).join(''), deleted.length)
+      const sliceEnd = Math.min(match.oldIndex, oldSeq.length)
+      const count = sliceEnd > oldPos ? sliceEnd - oldPos : 0
+      appendRun('delete', sliceToString(oldSeq, oldPos, sliceEnd), count)
     }
 
     // Add insertions before this match
     if (newPos < match.newIndex) {
-      const inserted = newSeq.slice(newPos, match.newIndex)
-      appendRun('insert', inserted.map(String).join(''), inserted.length)
+      const sliceEnd = Math.min(match.newIndex, newSeq.length)
+      const count = sliceEnd > newPos ? sliceEnd - newPos : 0
+      appendRun('insert', sliceToString(newSeq, newPos, sliceEnd), count)
     }
 
     // Add the match (unchanged)
-    appendRun('keep', String(oldSeq[match.oldIndex]), 1)
+    const val = oldSeq[match.oldIndex]
+    appendRun('keep', typeof val === 'string' ? val : String(val), 1)
 
     oldPos = match.oldIndex + 1
     newPos = match.newIndex + 1
@@ -153,14 +162,16 @@ export function buildChangesFromMatches<T>(
 
   // Add remaining deletions
   if (oldPos < oldSeq.length) {
-    const deleted = oldSeq.slice(oldPos)
-    appendRun('delete', deleted.map(String).join(''), deleted.length)
+    const oldEnd = oldSeq.length
+    const count = oldEnd - oldPos
+    appendRun('delete', sliceToString(oldSeq, oldPos, oldEnd), count)
   }
 
   // Add remaining insertions
   if (newPos < newSeq.length) {
-    const inserted = newSeq.slice(newPos)
-    appendRun('insert', inserted.map(String).join(''), inserted.length)
+    const newEnd = newSeq.length
+    const count = newEnd - newPos
+    appendRun('insert', sliceToString(newSeq, newPos, newEnd), count)
   }
 
   return runs.map(({ added, removed, values, count }) => ({

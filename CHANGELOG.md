@@ -13,6 +13,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Changed
 
+- **Myers core (`src/core/myers-internal.ts`, `src/core/myers.ts`)**: Added reusable scratch bisect vectors with bounded window reset, strict-equality specialization, dense `Int32Array` ID interning for large tokenized string sequences, direct UTF-16 code-unit Myers for surrogate-free strings, and zero-intermediate-array string materialization.
+- **Patience, Histogram, LCS & common (`src/core/patience.ts`, `src/core/histogram.ts`, `src/core/lcs.ts`, `src/core/common.ts`)**: Reused a single Myers execution context across gaps (reporting the configured timeout in `DiffTimeoutError`), coalesced contiguous anchor runs, used parallel `Int32Array` anchor buffers, and read each old element and Histogram `key` once per anchor scan.
+- **Text tokenizers & diff APIs (`src/text/tokenize.ts`, `src/text/line.ts`, `src/text/character.ts`)**: Switched `tokenizeLines` and `tokenizeSentences` to `indexOf`-jumping loops, skipped line-ending regex normalization when no `\r` is present, added single-pass ASCII prefix/suffix validation for `diffChars`, and added an identical-text fast path in `diffLines`.
+- **Structured & patch hot paths (`src/structured/object.ts`, `src/patch/generate.ts`, `src/patch/apply.ts`)**: Added lazy `DiffContext` / `WeakMap` initialization, mutable path stacks copied only on emitted changes, `Object.keys` indexed traversal with primitive short-circuits, prefix/suffix stripping for dense primitive arrays, flat parallel arrays in `createHunks`, and allocation-free line comparison in `applyPatch`.
 - Reduced default Patience anchor discovery to O(n) and its anchor LIS to O(n log n); custom comparators retain a compatibility scan.
 - Reduced Patience allocation and sampled timeout checks in long scans.
 - Replaced Histogram's repeated recursive position maps with one low-frequency anchor chain.

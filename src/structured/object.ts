@@ -4,7 +4,11 @@
  * Returns CREATE/REMOVE/CHANGE operations for object differences
  */
 
-import { myersDiffEdits } from '../core/myers.js'
+import {
+  createMyersExecution,
+  myersDiffRange,
+  releaseMyersExecution,
+} from '../core/myers-internal.js'
 import type { DiffResult, StructuredDiffChange } from '../types.js'
 
 const MAX_STRUCTURED_DEPTH = 512
@@ -41,25 +45,123 @@ export function diffObjects(
   newObj: Record<string, unknown>,
   path: (string | number)[] = []
 ): StructuredDiffChange[] {
+  if (oldObj === newObj || newObj === undefined) return []
   const changes: StructuredDiffChange[] = []
-  diffObjectsInternal(oldObj, newObj, path, createDiffContext(), changes)
+  const hasBasePath = path.length > 0
+  let pathStack: (string | number)[] | undefined = hasBasePath ? path.slice() : undefined
+  let context: DiffContext | undefined
+
+  const oldKeys = Object.keys(oldObj)
+  // Existing and removed keys retain old-object enumeration order.
+  for (let k = 0; k < oldKeys.length; k++) {
+    const key = oldKeys[k]!
+    const oldValue = oldObj[key]
+    if (!Object.hasOwn(newObj, key)) {
+      changes.push({
+        type: 'REMOVE',
+        path: hasBasePath ? [...pathStack!, key] : [key],
+        oldValue,
+      })
+      continue
+    }
+
+    const newValue = newObj[key]
+    if (Object.is(oldValue, newValue)) continue
+
+    if (
+      typeof oldValue === 'object' &&
+      oldValue !== null &&
+      typeof newValue === 'object' &&
+      newValue !== null
+    ) {
+      if (context === undefined) {
+        context = { oldStack: [oldObj], newStack: [newObj], equalPairs: undefined }
+      }
+      if (pathStack === undefined) pathStack = []
+      pathStack.push(key)
+      try {
+        diffObjectValuePair(oldValue, newValue, pathStack, context, changes)
+      } finally {
+        pathStack.pop()
+      }
+    } else {
+      changes.push({
+        type: 'CHANGE',
+        path: hasBasePath ? [...pathStack!, key] : [key],
+        oldValue,
+        value: newValue,
+      })
+    }
+  }
+
+  // Newly created keys follow new-object enumeration order.
+  const newKeys = Object.keys(newObj)
+  for (let k = 0; k < newKeys.length; k++) {
+    const key = newKeys[k]!
+    if (!Object.hasOwn(oldObj, key)) {
+      changes.push({
+        type: 'CREATE',
+        path: hasBasePath ? [...pathStack!, key] : [key],
+        value: newObj[key],
+      })
+    }
+  }
+
+  if (
+    changes.length === 0 &&
+    typeof oldObj !== 'object' &&
+    typeof oldObj !== 'function' &&
+    (typeof oldObj !== 'symbol' || Symbol.keyFor(oldObj) !== undefined)
+  ) {
+    throw new TypeError('Invalid value used as weak map key')
+  }
+
   return changes
 }
 
 interface DiffContext {
   oldStack: object[]
   newStack: object[]
-  equalPairs: WeakMap<object, object | WeakSet<object>>
+  equalPairs: WeakMap<object, object | WeakSet<object>> | undefined
 }
 
 function createDiffContext(): DiffContext {
-  return { oldStack: [], newStack: [], equalPairs: new WeakMap() }
+  return { oldStack: [], newStack: [], equalPairs: undefined }
+}
+
+function diffObjectValuePair(
+  oldValue: object,
+  newValue: object,
+  pathStack: (string | number)[],
+  context: DiffContext,
+  changes: StructuredDiffChange[]
+): void {
+  if (Array.isArray(oldValue) && Array.isArray(newValue)) {
+    diffArray(oldValue, newValue, pathStack, context, changes)
+  } else if (oldValue instanceof Map && newValue instanceof Map) {
+    diffMap(oldValue, newValue, pathStack, context, changes)
+  } else if (isObject(oldValue) && isObject(newValue)) {
+    diffObjectsInternal(
+      oldValue as Record<string, unknown>,
+      newValue as Record<string, unknown>,
+      pathStack,
+      context,
+      changes
+    )
+  } else if (!isEqual(oldValue, newValue, context)) {
+    changes.push({
+      type: 'CHANGE',
+      path: pathStack.slice(),
+      oldValue,
+      value: newValue,
+    })
+  }
 }
 
 function diffObjectsInternal(
   oldObj: Record<string, unknown>,
   newObj: Record<string, unknown>,
-  path: (string | number)[],
+  pathStack: (string | number)[],
   context: DiffContext,
   changes: StructuredDiffChange[]
 ): void {
@@ -77,14 +179,14 @@ function diffObjectsInternal(
 
   try {
     const oldKeys = Object.keys(oldObj)
-
     // Existing and removed keys retain old-object enumeration order.
-    for (const key of oldKeys) {
+    for (let k = 0; k < oldKeys.length; k++) {
+      const key = oldKeys[k]!
       const oldValue = oldObj[key]
       if (!Object.hasOwn(newObj, key)) {
         changes.push({
           type: 'REMOVE',
-          path: [...path, key],
+          path: [...pathStack, key],
           oldValue,
         })
         continue
@@ -92,24 +194,23 @@ function diffObjectsInternal(
 
       const newValue = newObj[key]
       if (Object.is(oldValue, newValue)) continue
-      const currentPath = [...path, key]
 
-      if (Array.isArray(oldValue) && Array.isArray(newValue)) {
-        changes.push(...diffArray(oldValue, newValue, currentPath, context))
-      } else if (oldValue instanceof Map && newValue instanceof Map) {
-        changes.push(...diffMap(oldValue, newValue, currentPath, context))
-      } else if (isObject(oldValue) && isObject(newValue)) {
-        diffObjectsInternal(
-          oldValue as Record<string, unknown>,
-          newValue as Record<string, unknown>,
-          currentPath,
-          context,
-          changes
-        )
-      } else if (!isEqual(oldValue, newValue, context)) {
+      if (
+        typeof oldValue === 'object' &&
+        oldValue !== null &&
+        typeof newValue === 'object' &&
+        newValue !== null
+      ) {
+        pathStack.push(key)
+        try {
+          diffObjectValuePair(oldValue, newValue, pathStack, context, changes)
+        } finally {
+          pathStack.pop()
+        }
+      } else {
         changes.push({
           type: 'CHANGE',
-          path: currentPath,
+          path: [...pathStack, key],
           oldValue,
           value: newValue,
         })
@@ -117,11 +218,13 @@ function diffObjectsInternal(
     }
 
     // Newly created keys follow new-object enumeration order.
-    for (const key of Object.keys(newObj)) {
+    const newKeys = Object.keys(newObj)
+    for (let k = 0; k < newKeys.length; k++) {
+      const key = newKeys[k]!
       if (!Object.hasOwn(oldObj, key)) {
         changes.push({
           type: 'CREATE',
-          path: [...path, key],
+          path: [...pathStack, key],
           value: newObj[key],
         })
       }
@@ -133,82 +236,111 @@ function diffObjectsInternal(
     leavePair(context, oldObj, newObj)
   }
 }
+
+function isDenseArray(array: unknown[]): boolean {
+  if (isLikelySparseArray(array)) return false
+  const len = array.length
+  for (let i = 0; i < len; i++) {
+    if (!Object.hasOwn(array, i)) return false
+  }
+  return true
+}
+
+function allPrimitives(array: unknown[]): boolean {
+  const len = array.length
+  for (let i = 0; i < len; i++) {
+    const val = array[i]
+    if (val !== null && typeof val === 'object') return false
+  }
+  return true
+}
+
 /**
  * Diff two arrays for object diffing
  *
  * @param oldArray - Original array
  * @param newArray - New array
- * @param path - Current path
- * @returns Array of structured changes
+ * @param pathStack - Mutable path stack
+ * @param context - Traversal context
+ * @param changes - Output accumulator
  */
 function diffArray(
   oldArray: unknown[],
   newArray: unknown[],
-  path: (string | number)[],
-  context: DiffContext
-): StructuredDiffChange[] {
+  pathStack: (string | number)[],
+  context: DiffContext,
+  changes: StructuredDiffChange[]
+): void {
   if (
     oldArray === newArray ||
     isKnownEqualPair(context, oldArray, newArray) ||
     isActivePair(context, oldArray, newArray)
   ) {
-    return []
+    return
   }
   assertStructuredDepth(context.oldStack.length)
 
-  const dense = isDenseArray(oldArray) && isDenseArray(newArray)
-  if (!dense) return diffSparseArray(oldArray, newArray, path, context)
-
-  // Check if all elements are primitives — if so, use Myers for optimal edit script
-  const allPrimitive =
-    oldArray.every(isPrimitive) && newArray.every(isPrimitive)
-
-  if (allPrimitive) {
-    const changes = diffDensePrimitiveArray(oldArray, newArray, path)
-    if (changes.length === 0) rememberEqualPair(context, oldArray, newArray)
-    return changes
+  if (!isDenseArray(oldArray) || !isDenseArray(newArray)) {
+    diffSparseArray(oldArray, newArray, pathStack, context, changes)
+    return
   }
 
+  // If all elements are primitives, use Myers for optimal edit script
+  if (allPrimitives(oldArray) && allPrimitives(newArray)) {
+    const initialChangeCount = changes.length
+    diffDensePrimitiveArray(oldArray, newArray, pathStack, changes)
+    if (changes.length === initialChangeCount) {
+      rememberEqualPair(context, oldArray, newArray)
+    }
+    return
+  }
+
+  const initialChangeCount = changes.length
   enterPair(context, oldArray, newArray)
 
   // For arrays with objects/nested structures, compare index-by-index with recursive diffing
-  const changes: StructuredDiffChange[] = []
   const commonLength = Math.min(oldArray.length, newArray.length)
 
   try {
     for (let i = 0; i < commonLength; i++) {
-      const currentPath = [...path, i]
-      const oldExists = Object.hasOwn(oldArray, i)
-      const newExists = Object.hasOwn(newArray, i)
       const oldValue = oldArray[i]
       const newValue = newArray[i]
+      if (Object.is(oldValue, newValue)) continue
 
-      if (!oldExists && !newExists) {
-        continue
-      } else if (oldExists !== newExists) {
+      if (
+        typeof oldValue === 'object' &&
+        oldValue !== null &&
+        typeof newValue === 'object' &&
+        newValue !== null
+      ) {
+        pathStack.push(i)
+        try {
+          if (isObject(oldValue) && isObject(newValue)) {
+            diffObjectsInternal(
+              oldValue as Record<string, unknown>,
+              newValue as Record<string, unknown>,
+              pathStack,
+              context,
+              changes
+            )
+          } else if (Array.isArray(oldValue) && Array.isArray(newValue)) {
+            diffArray(oldValue, newValue, pathStack, context, changes)
+          } else if (!isEqual(oldValue, newValue, context)) {
+            changes.push({
+              type: 'CHANGE',
+              path: pathStack.slice(),
+              oldValue,
+              value: newValue,
+            })
+          }
+        } finally {
+          pathStack.pop()
+        }
+      } else {
         changes.push({
           type: 'CHANGE',
-          path: currentPath,
+          path: [...pathStack, i],
           oldValue,
-          value: newValue,
-          oldHole: oldExists ? undefined : true,
-          hole: newExists ? undefined : true,
-        })
-      } else if (isObject(oldValue) && isObject(newValue)) {
-        diffObjectsInternal(
-          oldValue as Record<string, unknown>,
-          newValue as Record<string, unknown>,
-          currentPath,
-          context,
-          changes
-        )
-      } else if (Array.isArray(oldValue) && Array.isArray(newValue)) {
-        changes.push(...diffArray(oldValue, newValue, currentPath, context))
-      } else if (!isEqual(oldValue, newValue, context)) {
-        changes.push({
-          type: 'CHANGE',
-          path: currentPath,
-          oldValue: oldValue,
           value: newValue,
         })
       }
@@ -217,9 +349,9 @@ function diffArray(
     for (let i = commonLength; i < newArray.length; i++) {
       changes.push({
         type: 'CREATE',
-        path: [...path, i],
+        path: [...pathStack, i],
         value: newArray[i],
-        hole: Object.hasOwn(newArray, i) ? undefined : true,
+        hole: undefined,
       })
     }
 
@@ -227,15 +359,15 @@ function diffArray(
     for (let i = oldArray.length - 1; i >= newArray.length; i--) {
       changes.push({
         type: 'REMOVE',
-        path: [...path, i],
+        path: [...pathStack, i],
         oldValue: oldArray[i],
-        oldHole: Object.hasOwn(oldArray, i) ? undefined : true,
+        oldHole: undefined,
       })
     }
-
-    return changes
   } finally {
-    if (changes.length === 0) rememberEqualPair(context, oldArray, newArray)
+    if (changes.length === initialChangeCount) {
+      rememberEqualPair(context, oldArray, newArray)
+    }
     leavePair(context, oldArray, newArray)
   }
 }
@@ -243,10 +375,11 @@ function diffArray(
 function diffSparseArray(
   oldArray: unknown[],
   newArray: unknown[],
-  path: (string | number)[],
-  context: DiffContext
-): StructuredDiffChange[] {
-  const changes: StructuredDiffChange[] = []
+  pathStack: (string | number)[],
+  context: DiffContext,
+  changes: StructuredDiffChange[]
+): void {
+  const initialChangeCount = changes.length
   const oldIndices = getArrayIndices(oldArray)
   const newIndices = getArrayIndices(newArray)
   let oldPosition = 0
@@ -262,36 +395,56 @@ function diffSparseArray(
       const newExists = newIndex === index && index < newArray.length
 
       if (index < newArray.length) {
-        const currentPath = [...path, index]
         const oldValue = oldArray[index]
         const newValue = newArray[index]
 
         if (!oldExists || !newExists) {
           changes.push({
             type: 'CHANGE',
-            path: currentPath,
+            path: [...pathStack, index],
             oldValue,
             value: newValue,
             oldHole: oldExists ? undefined : true,
             hole: newExists ? undefined : true,
           })
-        } else if (Array.isArray(oldValue) && Array.isArray(newValue)) {
-          changes.push(...diffArray(oldValue, newValue, currentPath, context))
-        } else if (isObject(oldValue) && isObject(newValue)) {
-          diffObjectsInternal(
-            oldValue as Record<string, unknown>,
-            newValue as Record<string, unknown>,
-            currentPath,
-            context,
-            changes
-          )
-        } else if (!isEqual(oldValue, newValue, context)) {
-          changes.push({
-            type: 'CHANGE',
-            path: currentPath,
-            oldValue,
-            value: newValue,
-          })
+        } else if (!Object.is(oldValue, newValue)) {
+          if (
+            typeof oldValue === 'object' &&
+            oldValue !== null &&
+            typeof newValue === 'object' &&
+            newValue !== null
+          ) {
+            pathStack.push(index)
+            try {
+              if (Array.isArray(oldValue) && Array.isArray(newValue)) {
+                diffArray(oldValue, newValue, pathStack, context, changes)
+              } else if (isObject(oldValue) && isObject(newValue)) {
+                diffObjectsInternal(
+                  oldValue as Record<string, unknown>,
+                  newValue as Record<string, unknown>,
+                  pathStack,
+                  context,
+                  changes
+                )
+              } else if (!isEqual(oldValue, newValue, context)) {
+                changes.push({
+                  type: 'CHANGE',
+                  path: pathStack.slice(),
+                  oldValue,
+                  value: newValue,
+                })
+              }
+            } finally {
+              pathStack.pop()
+            }
+          } else {
+            changes.push({
+              type: 'CHANGE',
+              path: [...pathStack, index],
+              oldValue,
+              value: newValue,
+            })
+          }
         }
       }
 
@@ -302,24 +455,17 @@ function diffSparseArray(
     if (oldArray.length !== newArray.length) {
       changes.push({
         type: 'CHANGE',
-        path: [...path, 'length'],
+        path: [...pathStack, 'length'],
         oldValue: oldArray.length,
         value: newArray.length,
       })
     }
-
-    return changes
   } finally {
-    if (changes.length === 0) rememberEqualPair(context, oldArray, newArray)
+    if (changes.length === initialChangeCount) {
+      rememberEqualPair(context, oldArray, newArray)
+    }
     leavePair(context, oldArray, newArray)
   }
-}
-
-/**
- * Check if a value is a primitive (not object/array)
- */
-function isPrimitive(value: unknown): boolean {
-  return value === null || typeof value !== 'object'
 }
 
 /**
@@ -331,21 +477,24 @@ function isPrimitive(value: unknown): boolean {
 function convertPrimitiveEdits(
   edits: DiffResult,
   oldArray: unknown[],
+  oldBase: number,
   newArray: unknown[],
-  path: (string | number)[]
-): StructuredDiffChange[] {
-  const result: StructuredDiffChange[] = []
-  let oi = 0
-  let ni = 0
-  let cursor = 0
+  newBase: number,
+  pathStack: (string | number)[],
+  result: StructuredDiffChange[]
+): void {
+  let oi = oldBase
+  let ni = newBase
+  let cursor = oldBase
 
-  for (const edit of edits) {
+  for (let e = 0; e < edits.length; e++) {
+    const edit = edits[e]!
     const count = edit.count ?? 1
     if (edit.removed) {
       for (let i = 0; i < count; i++) {
         result.push({
           type: 'REMOVE',
-          path: [...path, cursor],
+          path: [...pathStack, cursor],
           oldValue: oldArray[oi + i],
         })
       }
@@ -354,7 +503,7 @@ function convertPrimitiveEdits(
       for (let i = 0; i < count; i++) {
         result.push({
           type: 'CREATE',
-          path: [...path, cursor + i],
+          path: [...pathStack, cursor + i],
           value: newArray[ni + i],
         })
       }
@@ -366,29 +515,78 @@ function convertPrimitiveEdits(
       cursor += count
     }
   }
-
-  return result
 }
 
 function diffDensePrimitiveArray(
   oldArray: unknown[],
   newArray: unknown[],
-  path: (string | number)[]
-): StructuredDiffChange[] {
-  return convertPrimitiveEdits(
-    myersDiffEdits(oldArray, newArray, Object.is),
-    oldArray,
-    newArray,
-    path
-  )
-}
-
-function isDenseArray(array: unknown[]): boolean {
-  if (isLikelySparseArray(array)) return false
-  for (let index = 0; index < array.length; index++) {
-    if (!Object.hasOwn(array, index)) return false
+  pathStack: (string | number)[],
+  changes: StructuredDiffChange[]
+): void {
+  const oldLen = oldArray.length
+  const newLen = newArray.length
+  let prefix = 0
+  const maxPrefix = Math.min(oldLen, newLen)
+  while (prefix < maxPrefix && Object.is(oldArray[prefix], newArray[prefix])) {
+    prefix++
   }
-  return true
+
+  let suffix = 0
+  const maxSuffix = Math.min(oldLen - prefix, newLen - prefix)
+  while (
+    suffix < maxSuffix &&
+    Object.is(oldArray[oldLen - suffix - 1], newArray[newLen - suffix - 1])
+  ) {
+    suffix++
+  }
+
+  const oldMidEnd = oldLen - suffix
+  const newMidEnd = newLen - suffix
+
+  if (prefix === oldMidEnd && prefix === newMidEnd) return
+
+  if (prefix === oldMidEnd) {
+    for (let i = prefix; i < newMidEnd; i++) {
+      changes.push({
+        type: 'CREATE',
+        path: [...pathStack, i],
+        value: newArray[i],
+      })
+    }
+    return
+  }
+
+  if (prefix === newMidEnd) {
+    for (let i = prefix; i < oldMidEnd; i++) {
+      changes.push({
+        type: 'REMOVE',
+        path: [...pathStack, prefix],
+        oldValue: oldArray[i],
+      })
+    }
+    return
+  }
+
+  const edits: DiffResult = []
+  const execution = createMyersExecution(undefined)
+  try {
+    myersDiffRange(
+      oldArray,
+      prefix,
+      oldMidEnd,
+      newArray,
+      prefix,
+      newMidEnd,
+      Object.is,
+      execution,
+      edits,
+      false,
+      true
+    )
+  } finally {
+    releaseMyersExecution(execution)
+  }
+  convertPrimitiveEdits(edits, oldArray, prefix, newArray, prefix, pathStack, changes)
 }
 
 function getArrayIndices(array: unknown[]): number[] {
@@ -413,20 +611,20 @@ function getArrayIndices(array: unknown[]): number[] {
 function diffMap(
   oldMap: Map<unknown, unknown>,
   newMap: Map<unknown, unknown>,
-  path: (string | number)[],
-  context: DiffContext
-): StructuredDiffChange[] {
+  pathStack: (string | number)[],
+  context: DiffContext,
+  changes: StructuredDiffChange[]
+): void {
   if (
     oldMap === newMap ||
     isKnownEqualPair(context, oldMap, newMap) ||
     isActivePair(context, oldMap, newMap)
   ) {
-    return []
+    return
   }
   assertStructuredDepth(context.oldStack.length)
 
-  const changes: StructuredDiffChange[] = []
-
+  const initialChangeCount = changes.length
   let unsupportedKey = false
   enterPair(context, oldMap, newMap)
 
@@ -437,38 +635,56 @@ function diffMap(
         break
       }
       const pathKey = key as string | number
-      const currentPath = [...path, pathKey]
       if (!newMap.has(key)) {
-        changes.push({ type: 'REMOVE', path: currentPath, oldValue: oldVal })
+        changes.push({ type: 'REMOVE', path: [...pathStack, pathKey], oldValue: oldVal })
       } else {
         const newVal = newMap.get(key)
-        if (isObject(oldVal) && isObject(newVal)) {
-          diffObjectsInternal(
-            oldVal as Record<string, unknown>,
-            newVal as Record<string, unknown>,
-            currentPath,
-            context,
-            changes
-          )
+        if (Object.is(oldVal, newVal)) continue
+        if (
+          typeof oldVal === 'object' &&
+          oldVal !== null &&
+          typeof newVal === 'object' &&
+          newVal !== null &&
+          isObject(oldVal) &&
+          isObject(newVal)
+        ) {
+          pathStack.push(pathKey)
+          try {
+            diffObjectsInternal(
+              oldVal as Record<string, unknown>,
+              newVal as Record<string, unknown>,
+              pathStack,
+              context,
+              changes
+            )
+          } finally {
+            pathStack.pop()
+          }
         } else if (!isEqual(oldVal, newVal, context)) {
-          changes.push({ type: 'CHANGE', path: currentPath, oldValue: oldVal, value: newVal })
+          changes.push({
+            type: 'CHANGE',
+            path: [...pathStack, pathKey],
+            oldValue: oldVal,
+            value: newVal,
+          })
         }
       }
     }
 
-    if (!unsupportedKey) for (const [key, newVal] of newMap) {
-      if (typeof key !== 'string' && typeof key !== 'number') {
-        unsupportedKey = true
-        break
-      } else if (!oldMap.has(key)) {
-        changes.push({
-          type: 'CREATE',
-          path: [...path, key as string | number],
-          value: newVal,
-        })
+    if (!unsupportedKey) {
+      for (const [key, newVal] of newMap) {
+        if (typeof key !== 'string' && typeof key !== 'number') {
+          unsupportedKey = true
+          break
+        } else if (!oldMap.has(key)) {
+          changes.push({
+            type: 'CREATE',
+            path: [...pathStack, key as string | number],
+            value: newVal,
+          })
+        }
       }
     }
-
   } finally {
     leavePair(context, oldMap, newMap)
   }
@@ -476,13 +692,16 @@ function diffMap(
   // The public path type cannot preserve other Map key types, so replace the
   // Map atomically when either input contains one.
   if (unsupportedKey) {
-    return isEqual(oldMap, newMap, context)
-      ? []
-      : [{ type: 'CHANGE', path, oldValue: oldMap, value: newMap }]
+    changes.length = initialChangeCount
+    if (!isEqual(oldMap, newMap, context)) {
+      changes.push({ type: 'CHANGE', path: pathStack.slice(), oldValue: oldMap, value: newMap })
+    }
+    return
   }
 
-  if (changes.length === 0) rememberEqualPair(context, oldMap, newMap)
-  return changes
+  if (changes.length === initialChangeCount) {
+    rememberEqualPair(context, oldMap, newMap)
+  }
 }
 
 /**
@@ -598,18 +817,27 @@ function isEqual(
 }
 
 function isKnownEqualPair(context: DiffContext, a: object, b: object): boolean {
-  const values = context.equalPairs.get(a)
+  const equalPairs = context.equalPairs
+  if (equalPairs === undefined) return false
+  const values = equalPairs.get(a)
   return values === b || (values instanceof WeakSet && values.has(b))
 }
 
 function rememberEqualPair(context: DiffContext, a: object, b: object): void {
-  const values = context.equalPairs.get(a)
+  let equalPairs = context.equalPairs
+  if (equalPairs === undefined) {
+    equalPairs = new WeakMap()
+    context.equalPairs = equalPairs
+    equalPairs.set(a, b)
+    return
+  }
+  const values = equalPairs.get(a)
   if (values === undefined) {
-    context.equalPairs.set(a, b)
+    equalPairs.set(a, b)
   } else if (values instanceof WeakSet) {
     values.add(b)
   } else if (values !== b) {
-    context.equalPairs.set(a, new WeakSet([values, b]))
+    equalPairs.set(a, new WeakSet([values, b]))
   }
 }
 
@@ -1117,13 +1345,21 @@ function inspectCloneGraph(root: object): CloneGraphInspection {
     seen.add(value)
 
     if (Array.isArray(value)) {
+      const nextDepth = depth + 1
       if (isLikelySparseArray(value)) {
         for (const key of Object.keys(value)) {
-          enqueue(Reflect.get(value, key), depth + 1)
+          enqueue(Reflect.get(value, key), nextDepth)
         }
       } else {
-        for (let index = 0; index < value.length; index++) {
-          enqueue(value[index], depth + 1)
+        const len = value.length
+        for (let index = 0; index < len; index++) {
+          const entry = value[index]
+          if (typeof entry === 'object' && entry !== null) {
+            pending.push(entry)
+            depths.push(nextDepth)
+          } else if (typeof entry === 'function') {
+            nativeSupported = false
+          }
         }
       }
       continue

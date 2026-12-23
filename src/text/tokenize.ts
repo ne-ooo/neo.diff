@@ -8,10 +8,13 @@ const graphemeSegmenter =
   typeof Intl !== 'undefined' && Intl.Segmenter
     ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
     : undefined
-const asciiTextPattern = /^[\x00-\x7F]*$/
 
 export function isAsciiText(text: string): boolean {
-  return asciiTextPattern.test(text)
+  const len = text.length
+  for (let i = 0; i < len; i++) {
+    if (text.charCodeAt(i) > 127) return false
+  }
+  return true
 }
 
 /**
@@ -30,29 +33,47 @@ export function isAsciiText(text: string): boolean {
  */
 export function tokenizeLines(text: string): string[] {
   if (!text) return []
+  const len = text.length
+
+  let nextLf = text.indexOf('\n', 0)
+  let nextCr = text.indexOf('\r', 0)
+
+  if (nextLf === -1 && nextCr === -1) return [text]
 
   const lines: string[] = []
   let lineStart = 0
 
-  for (let i = 0; i < text.length; i++) {
-    const char = text[i]!
-
-    // Check for line ending
-    if (char === '\n') {
-      lines.push(text.slice(lineStart, i + 1))
-      lineStart = i + 1
-    } else if (char === '\r') {
-      // Handle \r\n (Windows) or just \r (old Mac)
-      if (text[i + 1] === '\n') {
-        i++ // Skip the \n
+  if (nextCr === -1) {
+    // LF-only fast path
+    while (nextLf !== -1) {
+      lines.push(text.slice(lineStart, nextLf + 1))
+      lineStart = nextLf + 1
+      nextLf = text.indexOf('\n', lineStart)
+    }
+  } else {
+    while (lineStart < len) {
+      if (nextLf === -1 && nextCr === -1) break
+      if (nextLf !== -1 && (nextCr === -1 || nextLf < nextCr)) {
+        lines.push(text.slice(lineStart, nextLf + 1))
+        lineStart = nextLf + 1
+        nextLf = text.indexOf('\n', lineStart)
+      } else {
+        const end =
+          nextCr + 1 < len && text.charCodeAt(nextCr + 1) === 10
+            ? nextCr + 2
+            : nextCr + 1
+        lines.push(text.slice(lineStart, end))
+        lineStart = end
+        if (nextLf !== -1 && nextLf < lineStart) {
+          nextLf = text.indexOf('\n', lineStart)
+        }
+        nextCr = text.indexOf('\r', lineStart)
       }
-      lines.push(text.slice(lineStart, i + 1))
-      lineStart = i + 1
     }
   }
 
   // Don't forget the last line (if no trailing newline)
-  if (lineStart < text.length) {
+  if (lineStart < len) {
     lines.push(text.slice(lineStart))
   }
 
@@ -78,8 +99,7 @@ export function tokenizeWords(text: string): string[] {
 
   // Match words (non-whitespace) and whitespace separately
   // This preserves the exact spacing
-  const tokens = text.match(/\S+|\s+/g) || []
-  return tokens
+  return text.match(/\S+|\s+/g) || []
 }
 
 /**
@@ -133,28 +153,53 @@ export function tokenizeChars(text: string): string[] {
  */
 export function tokenizeSentences(text: string): string[] {
   if (!text) return []
+  const len = text.length
 
-  // Split on sentence boundaries (. ! ?) followed by space or end
+  let nextDot = text.indexOf('.', 0)
+  let nextBang = text.indexOf('!', 0)
+  let nextQ = text.indexOf('?', 0)
+
+  if (nextDot === -1 && nextBang === -1 && nextQ === -1) return [text]
+
+  // Split on sentence boundaries (. ! ?) followed by space, newline, or end
   // Keep the punctuation with the sentence
   const sentences: string[] = []
   let sentenceStart = 0
 
-  for (let i = 0; i < text.length; i++) {
-    const char = text[i]!
-
-    // Check if this is a sentence ending
-    if (char === '.' || char === '!' || char === '?') {
-      // Look ahead: if followed by space or end, this is a sentence boundary
-      const next = text[i + 1]
-      if (!next || next === ' ' || next === '\n') {
-        sentences.push(text.slice(sentenceStart, i + 1))
-        sentenceStart = i + 1
-      }
+  while (true) {
+    let i = len
+    let which = 0
+    if (nextDot !== -1 && nextDot < i) {
+      i = nextDot
+      which = 1
     }
+    if (nextBang !== -1 && nextBang < i) {
+      i = nextBang
+      which = 2
+    }
+    if (nextQ !== -1 && nextQ < i) {
+      i = nextQ
+      which = 3
+    }
+    if (which === 0) break
+
+    const nextIdx = i + 1
+    if (
+      nextIdx === len ||
+      text.charCodeAt(nextIdx) === 32 ||
+      text.charCodeAt(nextIdx) === 10
+    ) {
+      sentences.push(text.slice(sentenceStart, nextIdx))
+      sentenceStart = nextIdx
+    }
+
+    if (which === 1) nextDot = text.indexOf('.', nextIdx)
+    else if (which === 2) nextBang = text.indexOf('!', nextIdx)
+    else nextQ = text.indexOf('?', nextIdx)
   }
 
   // Don't forget remaining text
-  if (sentenceStart < text.length) {
+  if (sentenceStart < len) {
     sentences.push(text.slice(sentenceStart))
   }
 
@@ -170,7 +215,18 @@ export function tokenizeSentences(text: string): string[] {
  * @returns Line without newline
  */
 export function stripNewline(line: string): string {
-  return line.replace(/(?:\r\n|\r|\n)$/, '')
+  const len = line.length
+  if (len === 0) return line
+  const last = line.charCodeAt(len - 1)
+  if (last === 10) {
+    return len >= 2 && line.charCodeAt(len - 2) === 13
+      ? line.slice(0, len - 2)
+      : line.slice(0, len - 1)
+  }
+  if (last === 13) {
+    return line.slice(0, len - 1)
+  }
+  return line
 }
 
 /**

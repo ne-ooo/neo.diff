@@ -10,6 +10,9 @@ import {
   diffWords,
   diffChars,
   diffSentences,
+  tokenizeLines,
+  tokenizeWords,
+  tokenizeSentences,
 } from '../../src/text/index.js'
 
 describe('diffLines', () => {
@@ -425,4 +428,74 @@ describe('text algorithm options', () => {
       )
     }
   )
+
+  it('preserves exact counts and Unicode parity across fast paths', () => {
+    // Identical CRLF / CR / LF line counts without line-ending normalization
+    expect(diffLines('a\r\nb\rc\nd', 'a\r\nb\rc\nd', { normalizeLineEndings: false })).toEqual([
+      { value: 'a\r\nb\rc\nd', count: 4 },
+    ])
+    expect(diffLines('', '')).toEqual([])
+
+    // Unicode whitespace in diffWords triggers regex fallback cleanly
+    const wordResult = diffWords('foo\u00a0bar', 'foo\u00a0baz')
+    expect(wordResult).toEqual([
+      { value: 'foo\u00a0', count: 2 },
+      { value: 'bar', removed: true, count: 1 },
+      { value: 'baz', added: true, count: 1 },
+    ])
+
+    // Combining marks and non-ASCII boundaries in diffChars fall back to grapheme clusters
+    const combining = diffChars('ab', 'ab\u0301')
+    expect(combining).toEqual([
+      { value: 'a', count: 1 },
+      { value: 'b', removed: true, count: 1 },
+      { value: 'b\u0301', added: true, count: 1 },
+    ])
+
+    // Null/undefined runtime inputs return empty tokens without throwing
+    expect(tokenizeLines(undefined as unknown as string)).toEqual([])
+    expect(tokenizeLines(null as unknown as string)).toEqual([])
+    expect(tokenizeWords(undefined as unknown as string)).toEqual([])
+    expect(tokenizeWords(null as unknown as string)).toEqual([])
+    expect(tokenizeSentences(undefined as unknown as string)).toEqual([])
+    expect(tokenizeSentences(null as unknown as string)).toEqual([])
+    expect(diffWords(undefined as unknown as string, 'a')).toEqual([
+      { value: 'a', added: true, count: 1 },
+    ])
+    expect(diffSentences(undefined as unknown as string, 'a.')).toEqual([
+      { value: 'a.', added: true, count: 1 },
+    ])
+    expect(
+      diffLines(undefined as unknown as string, 'a', { normalizeLineEndings: false })
+    ).toEqual([{ value: 'a', added: true, count: 1 }])
+    expect(
+      diffLines(undefined as unknown as string, undefined as unknown as string, {
+        normalizeLineEndings: false,
+      })
+    ).toEqual([])
+    expect(
+      diffLines(null as unknown as string, null as unknown as string, {
+        normalizeLineEndings: false,
+      })
+    ).toEqual([])
+
+    // Large line diffs exercise interned Int32Array Myers path with accurate reconstruction
+    const oldLargeLines = Array.from({ length: 160 }, (_, i) => `line-${i}\n`)
+    const newLargeLines = [...oldLargeLines]
+    newLargeLines[10] = 'changed-10\n'
+    newLargeLines.splice(80, 3, 'inserted-a\n', 'inserted-b\n')
+    newLargeLines[140] = 'changed-140\n'
+    const oldLarge = oldLargeLines.join('')
+    const newLarge = newLargeLines.join('')
+    const largeDiff = diffLines(oldLarge, newLarge)
+    expect(largeDiff.filter((c) => !c.added).map((c) => c.value).join('')).toBe(oldLarge)
+    expect(largeDiff.filter((c) => !c.removed).map((c) => c.value).join('')).toBe(newLarge)
+
+    // Disjoint large line diff exercises full interned bisect without shared anchors
+    const disjointOld = Array.from({ length: 80 }, (_, i) => `old-${i}\n`).join('')
+    const disjointNew = Array.from({ length: 80 }, (_, i) => `new-${i}\n`).join('')
+    const disjointDiff = diffLines(disjointOld, disjointNew, { timeout: 5000 })
+    expect(disjointDiff.filter((c) => !c.added).map((c) => c.value).join('')).toBe(disjointOld)
+    expect(disjointDiff.filter((c) => !c.removed).map((c) => c.value).join('')).toBe(disjointNew)
+  })
 })

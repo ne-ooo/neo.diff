@@ -282,19 +282,21 @@ function matchesAtPosition(
   let sourceIndex = position
   let contextMismatches = 0
 
-  for (const line of hunk.lines) {
-    const operation = line[0]
-    const content = line.slice(1)
+  const hunkLines = hunk.lines
+  for (let i = 0; i < hunkLines.length; i++) {
+    const line = hunkLines[i]!
+    const op = line.charCodeAt(0)
 
-    if (operation === ' ' || operation === '-') {
+    if (op === 32 || op === 45) {
       if (sourceIndex >= sourceLines.length) {
         return false
       }
 
-      if (operation === '-' && sourceLines[sourceIndex] !== content) {
-        return false
-      }
-      if (operation === ' ' && sourceLines[sourceIndex] !== content) {
+      const srcLine = sourceLines[sourceIndex]!
+      const equal =
+        srcLine.length === line.length - 1 && line.startsWith(srcLine, 1)
+      if (!equal) {
+        if (op === 45) return false
         contextMismatches++
         if (contextMismatches > maxContextMismatch) return false
       }
@@ -348,14 +350,22 @@ interface SourceText {
 }
 
 function splitSourceText(source: string): SourceText {
-  const eol = source.match(/\r\n|\n|\r/)?.[0] ?? '\n'
-  const normalized = source.replace(/\r\n|\r|\n/g, '\n')
-
-  if (normalized === '') {
-    return { lines: [], eol, trailingNewline: false }
+  if (source.length === 0) {
+    return { lines: [], eol: '\n', trailingNewline: false }
   }
 
-  const trailingNewline = normalized.endsWith('\n')
+  const crIdx = source.indexOf('\r')
+  let eol = '\n'
+  let normalized = source
+  if (crIdx !== -1) {
+    const lfIdx = source.indexOf('\n')
+    if (lfIdx === -1 || crIdx < lfIdx) {
+      eol = source.charCodeAt(crIdx + 1) === 10 ? '\r\n' : '\r'
+    }
+    normalized = source.replace(/\r\n|\r/g, '\n')
+  }
+
+  const trailingNewline = normalized.charCodeAt(normalized.length - 1) === 10
   const lines = normalized.split('\n')
   if (trailingNewline) lines.pop()
   return { lines, eol, trailingNewline }

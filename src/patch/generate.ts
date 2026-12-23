@@ -163,10 +163,10 @@ function formatHunk(hunk: Hunk): string {
  * @param context - Number of context lines
  * @returns Array of hunks
  */
-interface HunkEntry {
-  operation: ' ' | '-' | '+'
-  text: string
-}
+const OP_KEEP = 0
+const OP_REMOVE = 1
+const OP_ADD = 2
+const OP_PREFIX = [' ', '-', '+'] as const
 
 interface HunkRange {
   start: number
@@ -183,46 +183,61 @@ function createHunks(
     throw new RangeError('Patch context must be a non-negative safe integer')
   }
 
-  const entries = changes.flatMap<HunkEntry>((change) => {
-    const operation = change.removed ? '-' : change.added ? '+' : ' '
-    return splitDiffLines(change.value).map((text) => ({ operation, text }))
-  })
-  const changedIndices = entries.flatMap((entry, index) =>
-    entry.operation === ' ' ? [] : [index]
-  )
+  const ops: number[] = []
+  const texts: string[] = []
+  const changedIndices: number[] = []
+  let totalOldLines = 0
+  let totalNewLines = 0
 
-  if (changedIndices.length === 0) return []
+  for (let c = 0; c < changes.length; c++) {
+    const change = changes[c]!
+    const op = change.removed ? OP_REMOVE : change.added ? OP_ADD : OP_KEEP
+    const value = change.value
+    const len = value.length
+    if (len === 0) continue
 
-  const ranges: HunkRange[] = []
-  for (const index of changedIndices) {
-    const nextRange = {
-      start: Math.max(0, index - context),
-      end: Math.min(entries.length - 1, index + context),
-    }
-    const previous = ranges[ranges.length - 1]
-    if (previous && nextRange.start <= previous.end + 1) {
-      previous.end = Math.max(previous.end, nextRange.end)
-    } else {
-      ranges.push(nextRange)
+    let lineStart = 0
+    while (lineStart < len) {
+      const nl = value.indexOf('\n', lineStart)
+      const lineEnd = nl === -1 ? len : nl
+      const idx = ops.length
+      ops.push(op)
+      texts.push(value.slice(lineStart, lineEnd))
+      if (op !== OP_KEEP) changedIndices.push(idx)
+      if (op !== OP_ADD) totalOldLines++
+      if (op !== OP_REMOVE) totalNewLines++
+      if (nl === -1) break
+      lineStart = nl + 1
     }
   }
 
-  let totalOldLines = 0
-  let totalNewLines = 0
-  for (const entry of entries) {
-    if (entry.operation !== '+') totalOldLines++
-    if (entry.operation !== '-') totalNewLines++
+  if (changedIndices.length === 0) return []
+
+  const entryCount = ops.length
+  const ranges: HunkRange[] = []
+  for (let i = 0; i < changedIndices.length; i++) {
+    const index = changedIndices[i]!
+    const start = index > context ? index - context : 0
+    const end = index + context < entryCount - 1 ? index + context : entryCount - 1
+    const previous = ranges[ranges.length - 1]
+    if (previous && start <= previous.end + 1) {
+      if (end > previous.end) previous.end = end
+    } else {
+      ranges.push({ start, end })
+    }
   }
 
   let cursor = 0
   let oldSeen = 0
   let newSeen = 0
+  const hunks: Hunk[] = new Array(ranges.length)
 
-  return ranges.map(({ start, end }) => {
+  for (let r = 0; r < ranges.length; r++) {
+    const { start, end } = ranges[r]!
     while (cursor < start) {
-      const entry = entries[cursor]!
-      if (entry.operation !== '+') oldSeen++
-      if (entry.operation !== '-') newSeen++
+      const op = ops[cursor]!
+      if (op !== OP_ADD) oldSeen++
+      if (op !== OP_REMOVE) newSeen++
       cursor++
     }
 
@@ -230,26 +245,27 @@ function createHunks(
     const newBefore = newSeen
     let oldLines = 0
     let newLines = 0
-    const lines: string[] = []
+    const lines: string[] = new Array(end - cursor + 1)
+    let lineIdx = 0
 
     while (cursor <= end) {
-      const entry = entries[cursor]!
-      if (entry.operation !== '+') {
+      const op = ops[cursor]!
+      if (op !== OP_ADD) {
         oldSeen++
         oldLines++
       }
-      if (entry.operation !== '-') {
+      if (op !== OP_REMOVE) {
         newSeen++
         newLines++
       }
-      lines.push(`${entry.operation}${entry.text}`)
+      lines[lineIdx++] = OP_PREFIX[op]! + texts[cursor]!
       cursor++
     }
 
     const oldEnd = oldBefore + oldLines
     const newEnd = newBefore + newLines
 
-    return {
+    hunks[r] = {
       oldStart: oldLines === 0 ? oldBefore : oldBefore + 1,
       newStart: newLines === 0 ? newBefore : newBefore + 1,
       oldLines,
@@ -264,7 +280,9 @@ function createHunks(
           ? true
           : undefined,
     }
-  })
+  }
+
+  return hunks
 }
 
 function formatFileHeader(
@@ -282,15 +300,11 @@ function formatFileHeader(
   return `${prefix} ${fileName}${header === undefined ? '' : `\t${header}`}`
 }
 
-function splitDiffLines(value: string): string[] {
-  if (value === '') return []
-  const lines = value.split('\n')
-  if (lines[lines.length - 1] === '') lines.pop()
-  return lines
-}
-
 function hasUnterminatedFinalLine(value: string): boolean {
-  return value.length > 0 && !/(?:\r\n|\r|\n)$/.test(value)
+  const len = value.length
+  if (len === 0) return false
+  const last = value.charCodeAt(len - 1)
+  return last !== 10 && last !== 13
 }
 
 function findLastHunkLine(lines: string[], side: 'old' | 'new'): number {

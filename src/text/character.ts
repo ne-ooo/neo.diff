@@ -4,13 +4,17 @@
  * Finest-grained diff - compares character by character
  */
 
-import { myersDiff, myersDiffString } from '../core/myers.js'
+import {
+  defaultEquals,
+  myersDiffCodeUnits,
+  runMyersDiff,
+} from '../core/myers-internal.js'
 import { patienceDiff } from '../core/patience.js'
 import { histogramDiff } from '../core/histogram.js'
 import { lcsDiff } from '../core/lcs.js'
 import { normalizeText } from '../core/common.js'
 import type { DiffResult, DiffOptions } from '../types.js'
-import { isAsciiText, tokenizeChars } from './tokenize.js'
+import { tokenizeChars } from './tokenize.js'
 import { assertSynchronousDiff } from './options.js'
 
 /**
@@ -58,12 +62,9 @@ export function diffChars(
 
   // Dispatch to selected algorithm
   const algorithm = options?.algorithm ?? 'myers'
-  if (
-    algorithm === 'myers' &&
-    isAsciiText(oldProcessed) &&
-    isAsciiText(newProcessed)
-  ) {
-    return diffAsciiChars(oldProcessed, newProcessed, options?.timeout)
+  if (algorithm === 'myers') {
+    const asciiResult = tryDiffAsciiChars(oldProcessed, newProcessed, options?.timeout)
+    if (asciiResult !== null) return asciiResult
   }
 
   // Every algorithm operates on the same grapheme clusters.
@@ -85,51 +86,61 @@ export function diffChars(
       timeout: options?.timeout,
     })
   }
-  return myersDiff(oldChars, newChars, undefined, {
-    timeout: options?.timeout,
-  })
+  return runMyersDiff(
+    oldChars,
+    newChars,
+    defaultEquals,
+    { timeout: options?.timeout },
+    true,
+    true
+  )
 }
 
-function diffAsciiChars(
+/**
+ * Single-pass ASCII validation combined with prefix/suffix stripping.
+ * Returns null if either string contains any non-ASCII code unit (> 127),
+ * falling back cleanly to grapheme-cluster tokenization.
+ */
+function tryDiffAsciiChars(
   oldText: string,
   newText: string,
   timeout: number | undefined
-): DiffResult {
-  let prefixLength = 0
-  const sharedLength = Math.min(oldText.length, newText.length)
-  while (
-    prefixLength < sharedLength &&
-    oldText.charCodeAt(prefixLength) === newText.charCodeAt(prefixLength)
-  ) {
-    prefixLength++
+): DiffResult | null {
+  const oldLen = oldText.length
+  const newLen = newText.length
+  const sharedLen = oldLen < newLen ? oldLen : newLen
+
+  let prefix = 0
+  while (prefix < sharedLen) {
+    const c = oldText.charCodeAt(prefix)
+    if (c > 127) return null
+    if (c !== newText.charCodeAt(prefix)) break
+    prefix++
   }
 
-  let suffixLength = 0
-  while (
-    suffixLength < sharedLength - prefixLength &&
-    oldText.charCodeAt(oldText.length - suffixLength - 1) ===
-      newText.charCodeAt(newText.length - suffixLength - 1)
-  ) {
-    suffixLength++
+  let suffix = 0
+  const maxSuffix = sharedLen - prefix
+  while (suffix < maxSuffix) {
+    const c = oldText.charCodeAt(oldLen - suffix - 1)
+    if (c > 127) return null
+    if (c !== newText.charCodeAt(newLen - suffix - 1)) break
+    suffix++
   }
 
-  const changes = myersDiffString(
-    oldText.slice(prefixLength, oldText.length - suffixLength),
-    newText.slice(prefixLength, newText.length - suffixLength),
-    { timeout }
+  const oldMidEnd = oldLen - suffix
+  for (let i = prefix; i < oldMidEnd; i++) {
+    if (oldText.charCodeAt(i) > 127) return null
+  }
+  const newMidEnd = newLen - suffix
+  for (let i = prefix; i < newMidEnd; i++) {
+    if (newText.charCodeAt(i) > 127) return null
+  }
+
+  return myersDiffCodeUnits(
+    oldText,
+    newText,
+    timeout === undefined ? undefined : { timeout },
+    prefix,
+    suffix
   )
-
-  if (prefixLength > 0) {
-    changes.unshift({
-      value: oldText.slice(0, prefixLength),
-      count: prefixLength,
-    })
-  }
-  if (suffixLength > 0) {
-    changes.push({
-      value: oldText.slice(oldText.length - suffixLength),
-      count: suffixLength,
-    })
-  }
-  return changes
 }

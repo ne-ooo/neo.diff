@@ -17,25 +17,39 @@
  */
 
 import {
-  DiffTimeoutError,
-  myersDiff,
+  appendIndexedChange,
+  appendMyersChange,
+  checkMyersDeadline,
+  createMyersExecution,
+  defaultEquals,
+  myersDiffRange,
+  releaseMyersExecution,
+  type DiffExecution,
   type MyersDiffOptions,
-} from './myers.js'
-import type { DiffChange, DiffResult, EqualityFn } from '../types.js'
+} from './myers-internal.js'
+import type { DiffResult, EqualityFn } from '../types.js'
 
 export interface PatienceDiffOptions<T> extends MyersDiffOptions {
   /** Stable comparison key used to accelerate custom equality */
   key?: (value: T) => unknown
 }
 
-interface PatienceMatch<T> {
-  oldIndex: number
-  newIndex: number
-  value: T
+interface MatchPairs {
+  oldIndices: Int32Array
+  newIndices: Int32Array
+  count: number
 }
 
-function defaultEquals<T>(a: T, b: T): boolean {
-  return a === b
+function mapToString<T>(sequence: T[]): string {
+  const len = sequence.length
+  let out = ''
+  for (let i = 0; i < len; i++) {
+    if (i in sequence) {
+      const v = sequence[i]
+      out += typeof v === 'string' ? v : String(v)
+    }
+  }
+  return out
 }
 
 /**
@@ -58,131 +72,197 @@ export function patienceDiff<T>(
   equals: EqualityFn<T> = defaultEquals,
   options?: PatienceDiffOptions<T>
 ): DiffResult {
-  const timing = createPatienceTiming(options?.timeout)
-  checkPatienceDeadline(timing, true)
+  const execution = createMyersExecution(options?.timeout)
+  try {
+    checkMyersDeadline(execution, true)
 
-  // Handle edge cases
-  if (oldSeq.length === 0 && newSeq.length === 0) return []
-  if (oldSeq.length === 0) {
-    return [
-      {
-        value: newSeq.map(String).join(''),
-        added: true,
-        count: newSeq.length,
-      },
-    ]
-  }
-  if (newSeq.length === 0) {
-    return [
-      {
-        value: oldSeq.map(String).join(''),
-        removed: true,
-        count: oldSeq.length,
-      },
-    ]
-  }
-
-  // Arbitrary equality cannot be grouped safely in a Map. Falling back to
-  // Myers avoids a quadratic uniqueness pre-pass; callers that want Patience
-  // anchors with custom equality can provide a stable key.
-  if (equals !== defaultEquals && !options?.key) {
-    return myersDiff(oldSeq, newSeq, equals, {
-      timeout: remainingPatienceTime(timing),
-    })
-  }
-
-  // Step 1: Find unique matching elements
-  const uniqueMatches = findUniqueMatches(
-    oldSeq,
-    newSeq,
-    equals,
-    options?.key,
-    timing
-  )
-
-  if (uniqueMatches.length === 0) {
-    // No unique matches, fall back to Myers
-    return myersDiff(oldSeq, newSeq, equals, {
-      timeout: remainingPatienceTime(timing),
-    })
-  }
-
-  // Step 2: Find the longest increasing sequence of unique matches.
-  const lcsMatches = findLCSOfMatches(uniqueMatches, timing)
-
-  // Step 3: Recursively diff regions between matches
-  const changes: DiffResult = []
-  let oldPos = 0
-  let newPos = 0
-
-  for (const match of lcsMatches) {
-    checkPatienceDeadline(timing)
-    // Diff the region before this match
-    if (oldPos < match.oldIndex || newPos < match.newIndex) {
-      const oldRegion = oldSeq.slice(oldPos, match.oldIndex)
-      const newRegion = newSeq.slice(newPos, match.newIndex)
-
-      // Recursively apply Myers to this region
-      const regionDiff = myersDiff(oldRegion, newRegion, equals, {
-        timeout: remainingPatienceTime(timing),
-      })
-      appendPatienceChanges(changes, regionDiff)
+    // Handle edge cases
+    const oldLen = oldSeq.length
+    const newLen = newSeq.length
+    if (oldLen === 0 && newLen === 0) return []
+    if (oldLen === 0) {
+      return [
+        {
+          value: mapToString(newSeq),
+          added: true,
+          count: newSeq.length,
+        },
+      ]
+    }
+    if (newLen === 0) {
+      return [
+        {
+          value: mapToString(oldSeq),
+          removed: true,
+          count: oldSeq.length,
+        },
+      ]
     }
 
-    // Add the match itself (unchanged)
-    appendPatienceChange(changes, {
-      value: String(oldSeq[match.oldIndex]),
-      count: 1,
-    })
+    // Arbitrary equality cannot be grouped safely in a Map. Falling back to
+    // Myers avoids a quadratic uniqueness pre-pass; callers that want Patience
+    // anchors with custom equality can provide a stable key.
+    if (equals !== defaultEquals && !options?.key) {
+      checkMyersDeadline(execution, true)
+      const changes: DiffResult = []
+      myersDiffRange(
+        oldSeq,
+        0,
+        oldSeq.length,
+        newSeq,
+        0,
+        newSeq.length,
+        equals,
+        execution,
+        changes,
+        true
+      )
+      return changes
+    }
 
-    oldPos = match.oldIndex + 1
-    newPos = match.newIndex + 1
+    // Step 1: Find unique matching elements
+    const uniqueMatches = options?.key
+      ? findUniqueMatchesWithKey(oldSeq, newSeq, equals, options.key, execution)
+      : findUniqueMatchesWithDefaultEquality(oldSeq, newSeq, execution)
+
+    if (uniqueMatches.count === 0) {
+      // No unique matches, fall back to Myers
+      checkMyersDeadline(execution, true)
+      const changes: DiffResult = []
+      myersDiffRange(
+        oldSeq,
+        0,
+        oldSeq.length,
+        newSeq,
+        0,
+        newSeq.length,
+        equals,
+        execution,
+        changes,
+        true
+      )
+      return changes
+    }
+
+    // Step 2: Find the longest increasing sequence of unique matches.
+    const lcs = findLCSOfMatches(uniqueMatches, execution)
+
+    // Step 3: Diff unmatched regions reusing execution and batch contiguous anchor runs.
+    const changes: DiffResult = []
+    const lcsOld = lcs.oldIndices
+    const lcsNew = lcs.newIndices
+    const lcsCount = lcs.count
+    let oldPos = 0
+    let newPos = 0
+    let i = 0
+
+    while (i < lcsCount) {
+      checkMyersDeadline(execution, true)
+      const matchOld = lcsOld[i]!
+      const matchNew = lcsNew[i]!
+
+      if (oldPos < matchOld || newPos < matchNew) {
+        if (oldPos === matchOld) {
+          checkMyersDeadline(execution, true)
+          appendMyersChange(
+            changes,
+            'insert',
+            newSeq,
+            newPos,
+            Math.min(matchNew, newSeq.length),
+            true
+          )
+        } else if (newPos === matchNew) {
+          checkMyersDeadline(execution, true)
+          appendMyersChange(
+            changes,
+            'delete',
+            oldSeq,
+            oldPos,
+            Math.min(matchOld, oldSeq.length),
+            true
+          )
+        } else {
+          const oldGap = oldSeq.slice(oldPos, matchOld)
+          const newGap = newSeq.slice(newPos, matchNew)
+          myersDiffRange(
+            oldGap,
+            0,
+            oldGap.length,
+            newGap,
+            0,
+            newGap.length,
+            equals,
+            execution,
+            changes,
+            true
+          )
+        }
+      }
+
+      // Coalesce contiguous runs of anchors so a 100k unchanged run appends once.
+      const runStart = matchOld
+      let runEnd = matchOld + 1
+      let nextNew = matchNew + 1
+      i++
+      while (i < lcsCount && lcsOld[i] === runEnd && lcsNew[i] === nextNew) {
+        if ((i & 1023) === 0) checkMyersDeadline(execution, true)
+        runEnd++
+        nextNew++
+        i++
+      }
+
+      appendIndexedChange(changes, 'keep', oldSeq, runStart, runEnd, execution)
+      oldPos = runEnd
+      newPos = nextNew
+    }
+
+    // Diff remaining region after last match (read live lengths after anchor stringification)
+    const curOldLen = oldSeq.length
+    const curNewLen = newSeq.length
+    if (oldPos < curOldLen || newPos < curNewLen) {
+      if (oldPos === curOldLen) {
+        checkMyersDeadline(execution, true)
+        appendMyersChange(
+          changes,
+          'insert',
+          newSeq,
+          newPos,
+          Math.min(curNewLen, newSeq.length),
+          true
+        )
+      } else if (newPos === curNewLen) {
+        checkMyersDeadline(execution, true)
+        appendMyersChange(
+          changes,
+          'delete',
+          oldSeq,
+          oldPos,
+          Math.min(curOldLen, oldSeq.length),
+          true
+        )
+      } else {
+        const oldGap = oldSeq.slice(oldPos)
+        const newGap = newSeq.slice(newPos)
+        myersDiffRange(
+          oldGap,
+          0,
+          oldGap.length,
+          newGap,
+          0,
+          newGap.length,
+          equals,
+          execution,
+          changes,
+          true
+        )
+      }
+    }
+
+    return changes
+  } finally {
+    releaseMyersExecution(execution)
   }
-
-  // Diff remaining region after last match
-  if (oldPos < oldSeq.length || newPos < newSeq.length) {
-    const oldRegion = oldSeq.slice(oldPos)
-    const newRegion = newSeq.slice(newPos)
-    const regionDiff = myersDiff(oldRegion, newRegion, equals, {
-      timeout: remainingPatienceTime(timing),
-    })
-    appendPatienceChanges(changes, regionDiff)
-  }
-
-  return changes
-}
-
-/**
- * Find unique matching elements between two sequences
- *
- * An element is "unique" if it appears exactly once in each sequence.
- * These are the anchors for patience diff.
- *
- * @param oldSeq - Old sequence
- * @param newSeq - New sequence
- * @param equals - Equality comparison function
- * @returns Array of matching indices
- */
-function findUniqueMatches<T>(
-  oldSeq: T[],
-  newSeq: T[],
-  equals: EqualityFn<T>,
-  key: ((value: T) => unknown) | undefined,
-  timing: PatienceTiming
-): Array<{ oldIndex: number; newIndex: number; value: T }> {
-  if (key) {
-    return findUniqueMatchesWithKey(oldSeq, newSeq, equals, key, timing)
-  }
-
-  if (equals === defaultEquals) {
-    return findUniqueMatchesWithDefaultEquality(
-      oldSeq,
-      newSeq,
-      timing
-    )
-  }
-
-  return findUniqueMatchesWithDefaultEquality(oldSeq, newSeq, timing)
 }
 
 function findUniqueMatchesWithKey<T>(
@@ -190,35 +270,43 @@ function findUniqueMatchesWithKey<T>(
   newSeq: T[],
   equals: EqualityFn<T>,
   keyOf: (value: T) => unknown,
-  timing: PatienceTiming
-): PatienceMatch<T>[] {
-  const oldCounts = countUniqueKeyPositions(oldSeq, keyOf, timing)
-  const newCounts = countUniqueKeyPositions(newSeq, keyOf, timing)
-  const matches: PatienceMatch<T>[] = []
+  execution: DiffExecution
+): MatchPairs {
+  const oldCounts = countUniqueKeyPositions(oldSeq, keyOf, execution)
+  const newCounts = countUniqueKeyPositions(newSeq, keyOf, execution)
+  const maxPossible = Math.min(oldCounts.size, newCounts.size)
+  const oldIndices = new Int32Array(maxPossible)
+  const newIndices = new Int32Array(maxPossible)
+  let count = 0
+  let step = 0
 
   for (const [key, oldPosition] of oldCounts) {
-    checkPatienceDeadline(timing)
+    if ((++step & 1023) === 0) checkMyersDeadline(execution, true)
+    if (oldPosition <= 0) continue
     const newPosition = newCounts.get(key)
-    if (oldPosition <= 0 || newPosition === undefined || newPosition <= 0) continue
+    if (newPosition === undefined || newPosition <= 0) continue
 
     const oldIndex = oldPosition - 1
     const newIndex = newPosition - 1
     if (equals(oldSeq[oldIndex]!, newSeq[newIndex]!)) {
-      matches.push({ oldIndex, newIndex, value: oldSeq[oldIndex]! })
+      void oldSeq[oldIndex]
+      oldIndices[count] = oldIndex
+      newIndices[count] = newIndex
+      count++
     }
   }
 
-  return matches
+  return { oldIndices, newIndices, count }
 }
 
 function countUniqueKeyPositions<T>(
   sequence: T[],
   keyOf: (value: T) => unknown,
-  timing: PatienceTiming
+  execution: DiffExecution
 ): Map<unknown, number> {
   const positions = new Map<unknown, number>()
   for (let index = 0; index < sequence.length; index++) {
-    checkPatienceDeadline(timing)
+    if ((index & 1023) === 0) checkMyersDeadline(execution, true)
     const key = keyOf(sequence[index]!)
     const position = positions.get(key)
     if (position === undefined) positions.set(key, index + 1)
@@ -230,42 +318,45 @@ function countUniqueKeyPositions<T>(
 function findUniqueMatchesWithDefaultEquality<T>(
   oldSeq: T[],
   newSeq: T[],
-  timing: PatienceTiming
-): PatienceMatch<T>[] {
-  const oldCounts = countUniquePositions(oldSeq, timing)
-  const newCounts = countUniquePositions(newSeq, timing)
-  const matches: PatienceMatch<T>[] = []
+  execution: DiffExecution
+): MatchPairs {
+  const oldCounts = countUniquePositions(oldSeq, execution)
+  const newCounts = countUniquePositions(newSeq, execution)
+  const maxPossible = Math.min(oldCounts.size, newCounts.size)
+  const oldIndices = new Int32Array(maxPossible)
+  const newIndices = new Int32Array(maxPossible)
+  let count = 0
+  let step = 0
 
   for (const [value, oldPosition] of oldCounts) {
-    checkPatienceDeadline(timing)
+    if ((++step & 1023) === 0) checkMyersDeadline(execution, true)
+    if (oldPosition <= 0) continue
     const newPosition = newCounts.get(value)
-    if (oldPosition > 0 && newPosition !== undefined && newPosition > 0) {
-      matches.push({
-        oldIndex: oldPosition - 1,
-        newIndex: newPosition - 1,
-        value,
-      })
+    if (newPosition !== undefined && newPosition > 0) {
+      oldIndices[count] = oldPosition - 1
+      newIndices[count] = newPosition - 1
+      count++
     }
   }
 
-  return matches
+  return { oldIndices, newIndices, count }
 }
 
 function countUniquePositions<T>(
   sequence: T[],
-  timing: PatienceTiming
+  execution: DiffExecution
 ): Map<T, number> {
   // A positive value stores the unique index + 1. Zero marks a duplicate,
   // avoiding one occurrence-object allocation per distinct token.
   const positions = new Map<T, number>()
 
   for (let index = 0; index < sequence.length; index++) {
-    checkPatienceDeadline(timing)
+    if ((index & 1023) === 0) checkMyersDeadline(execution, true)
     const value = sequence[index]!
 
     // Map uses SameValueZero, while the public default comparator uses ===.
     // NaN must therefore never become a matching Patience anchor.
-    if (typeof value === 'number' && Number.isNaN(value)) continue
+    if (value !== value) continue
 
     const position = positions.get(value)
     if (position === undefined) positions.set(value, index + 1)
@@ -275,40 +366,43 @@ function countUniquePositions<T>(
   return positions
 }
 
-/**
- * Find LCS of matching indices
- *
- * Given unique matches, find the longest common subsequence of these matches
- * that maintains order in both sequences.
- *
- * @param matches - Array of unique matches
- * @returns LCS of matches
- */
 function findLCSOfMatches(
-  matches: PatienceMatch<unknown>[],
-  timing: PatienceTiming
-): Array<{ oldIndex: number; newIndex: number }> {
-  if (matches.length === 0) return []
-  if (matches.length === 1) {
-    return [{ oldIndex: matches[0]!.oldIndex, newIndex: matches[0]!.newIndex }]
+  matches: MatchPairs,
+  execution: DiffExecution
+): MatchPairs {
+  const count = matches.count
+  if (count <= 1) return matches
+
+  const matchOld = matches.oldIndices
+  const matchNew = matches.newIndices
+
+  // Fast path: if newIndices are already strictly increasing (common case when
+  // blocks did not reorder), every unique match is in the LIS without binary search.
+  let strictlyIncreasing = true
+  for (let i = 1; i < count; i++) {
+    if (matchNew[i]! <= matchNew[i - 1]!) {
+      strictlyIncreasing = false
+      break
+    }
   }
+  if (strictlyIncreasing) return matches
 
   // Matches are already ordered by oldIndex, so their LCS is the longest
   // increasing subsequence of newIndex values. Binary-searching the tails
   // makes this O(n log n) instead of O(n²).
-  const parents = new Int32Array(matches.length)
-  parents.fill(-1)
-  const tails: number[] = []
+  const parents = new Int32Array(count).fill(-1)
+  const tails = new Int32Array(count)
+  let tailLen = 0
 
-  for (let index = 0; index < matches.length; index++) {
-    checkPatienceDeadline(timing)
-    const newIndex = matches[index]!.newIndex
+  for (let index = 0; index < count; index++) {
+    if ((index & 1023) === 0) checkMyersDeadline(execution, true)
+    const newIndex = matchNew[index]!
     let low = 0
-    let high = tails.length
+    let high = tailLen
 
     while (low < high) {
       const middle = (low + high) >>> 1
-      if (matches[tails[middle]!]!.newIndex < newIndex) {
+      if (matchNew[tails[middle]!]! < newIndex) {
         low = middle + 1
       } else {
         high = middle
@@ -317,20 +411,19 @@ function findLCSOfMatches(
 
     if (low > 0) parents[index] = tails[low - 1]!
     tails[low] = index
+    if (low === tailLen) tailLen++
   }
 
-  const lcs: Array<{ oldIndex: number; newIndex: number }> = []
-  let current = tails[tails.length - 1] ?? -1
-  while (current !== -1) {
-    checkPatienceDeadline(timing)
-    lcs.push({
-      oldIndex: matches[current]!.oldIndex,
-      newIndex: matches[current]!.newIndex,
-    })
+  const outOld = new Int32Array(tailLen)
+  const outNew = new Int32Array(tailLen)
+  let current = tails[tailLen - 1]!
+  for (let write = tailLen - 1; write >= 0; write--) {
+    outOld[write] = matchOld[current]!
+    outNew[write] = matchNew[current]!
     current = parents[current]!
   }
 
-  return lcs.reverse()
+  return { oldIndices: outOld, newIndices: outNew, count: tailLen }
 }
 
 /**
@@ -347,65 +440,5 @@ export function patienceDiffString(
   newStr: string,
   options?: PatienceDiffOptions<string>
 ): DiffResult {
-  return patienceDiff([...oldStr], [...newStr], undefined, options)
-}
-
-function appendPatienceChanges(target: DiffResult, source: DiffResult): void {
-  for (const change of source) appendPatienceChange(target, change)
-}
-
-function appendPatienceChange(target: DiffResult, change: DiffChange): void {
-  const previous = target[target.length - 1]
-  if (
-    previous &&
-    Boolean(previous.added) === Boolean(change.added) &&
-    Boolean(previous.removed) === Boolean(change.removed)
-  ) {
-    previous.value += change.value
-    previous.count = (previous.count ?? 0) + (change.count ?? 0)
-  } else {
-    target.push({ ...change })
-  }
-}
-
-interface PatienceTiming {
-  deadline: number
-  timeout: number
-  checks: number
-}
-
-function createPatienceTiming(timeout: number | undefined): PatienceTiming {
-  const resolvedTimeout = timeout ?? 5000
-  if (
-    resolvedTimeout !== Infinity &&
-    (!Number.isFinite(resolvedTimeout) || resolvedTimeout < 0)
-  ) {
-    throw new RangeError('Diff timeout must be a non-negative number or Infinity')
-  }
-  return {
-    deadline:
-      resolvedTimeout === Infinity ? Infinity : Date.now() + resolvedTimeout,
-    timeout: resolvedTimeout,
-    checks: 0,
-  }
-}
-
-function checkPatienceDeadline(
-  timing: PatienceTiming,
-  force: boolean = false
-): void {
-  timing.checks++
-  if (
-    timing.deadline !== Infinity &&
-    (force || (timing.checks & 1023) === 0) &&
-    Date.now() >= timing.deadline
-  ) {
-    throw new DiffTimeoutError(timing.timeout)
-  }
-}
-
-function remainingPatienceTime(timing: PatienceTiming): number {
-  return timing.deadline === Infinity
-    ? Infinity
-    : Math.max(0, timing.deadline - Date.now())
+  return patienceDiff([...oldStr], [...newStr], defaultEquals, options)
 }

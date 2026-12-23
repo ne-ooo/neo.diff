@@ -4,7 +4,7 @@
  * Compares text sentence by sentence
  */
 
-import { myersDiff } from '../core/myers.js'
+import { defaultEquals, runMyersDiff } from '../core/myers-internal.js'
 import { patienceDiff } from '../core/patience.js'
 import { histogramDiff } from '../core/histogram.js'
 import { lcsDiff } from '../core/lcs.js'
@@ -72,7 +72,12 @@ export function diffSentences(
       timeout: options?.timeout,
     })
   }
-  return myersDiff(oldSentences, newSentences, equals, {
-    timeout: options?.timeout,
-  })
+  return runMyersDiff(
+    oldSentences,
+    newSentences,
+    equals ?? defaultEquals,
+    { timeout: options?.timeout },
+    true,
+    equals === undefined
+  )
 }

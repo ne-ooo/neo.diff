@@ -469,4 +469,68 @@ describe('applyChanges', () => {
     expect(result).toEqual({ nested: { safe: true } })
     expect(externalValue).toEqual({})
   })
+
+  it('preserves Object.keys snapshotting, single getter reads in mixed arrays, and invalid-input TypeErrors', () => {
+    // Key deletion inside a getter still emits snapshotted later keys
+    const target: Record<string, unknown> = {
+      get a() {
+        delete this.b
+        return 0
+      },
+      b: 1,
+    }
+    expect(diffObjects({}, target)).toEqual([
+      { type: 'CREATE', path: ['a'], value: 0 },
+      { type: 'CREATE', path: ['b'], value: undefined },
+    ])
+
+    // Mixed object/primitive array does not read target getter during primitive check
+    let reads = 0
+    const getterArr = [0]
+    Object.defineProperty(getterArr, 0, {
+      enumerable: true,
+      get() {
+        return ++reads
+      },
+    })
+    const arrChanges = diffObjects({ a: [{}] }, { a: getterArr })
+    expect(reads).toBe(1)
+    expect(arrChanges).toEqual([
+      { type: 'CHANGE', path: ['a', 0], oldValue: {}, value: 1 },
+    ])
+
+    // Dense primitive array skips duplicate top-level prefix/suffix reads
+    let denseReads = 0
+    const denseGetterArr = [0]
+    Object.defineProperty(denseGetterArr, 0, {
+      enumerable: true,
+      get() {
+        return ++denseReads
+      },
+    })
+    diffObjects({ a: [0] }, { a: denseGetterArr })
+    expect(denseReads).toBe(6)
+
+    // Non-object root inputs match HEAD runtime semantics
+    expect(diffObjects(null as unknown as Record<string, unknown>, null as unknown as Record<string, unknown>)).toEqual([])
+    expect(() => diffObjects(null as unknown as Record<string, unknown>, {})).toThrow(TypeError)
+    expect(() => diffObjects({}, null as unknown as Record<string, unknown>)).toThrow(TypeError)
+    expect(() => diffObjects(1 as unknown as Record<string, unknown>, 2 as unknown as Record<string, unknown>)).toThrow(TypeError)
+    expect(() => diffObjects(true as unknown as Record<string, unknown>, {})).toThrow(TypeError)
+    expect(diffObjects({}, 2 as unknown as Record<string, unknown>)).toEqual([])
+    expect(diffObjects('a' as unknown as Record<string, unknown>, 'b' as unknown as Record<string, unknown>)).toEqual([
+      { type: 'CHANGE', path: ['0'], oldValue: 'a', value: 'b' },
+    ])
+    expect(diffObjects({ a: 1 }, 1 as unknown as Record<string, unknown>)).toEqual([
+      { type: 'REMOVE', path: ['a'], oldValue: 1 },
+    ])
+    expect(diffObjects(1 as unknown as Record<string, unknown>, { a: 1 })).toEqual([
+      { type: 'CREATE', path: ['a'], value: 1 },
+    ])
+    expect(diffObjects({ a: 1 }, undefined as unknown as Record<string, unknown>)).toEqual([])
+    expect(diffObjects(Symbol() as unknown as Record<string, unknown>, {})).toEqual([])
+    expect(() =>
+      diffObjects(Symbol.for('neo.diff.test') as unknown as Record<string, unknown>, {})
+    ).toThrow(TypeError)
+  })
 })
